@@ -25,6 +25,15 @@ COLOR = {'stage': '#4C78A8', 'wait': '#E45756', 'forward_left': '#72B7B2', 'forw
          'back_right': '#FF9DA6', 'back_away': '#F58518', 'forward_away': '#9D755D', 'parking': '#2CA02C', 'how_flow': '#4C78A8', 'how_evade': '#F58518', 'how_short': '#B279A2', 'how_stand': '#E45756'}
 HALF_L, HALF_W = 2.4, 1.08
 HOW = {'flow': '첫 안전 후보', 'evade': '회피 우선', 'short': '단기 안전 후보', 'stand': '정지'}
+# a walker out of the scene waits far from the lot (x 232 or 240; the lot is x 264..304)
+OUT_X = 255.
+LEFT_SECONDS = 2.     # how long the spot a walker left from stays marked
+GHOST_M = 1.5         # a perceived person this far from every true walker is a held track
+LABEL_BOX = dict(boxstyle='round,pad=.15', fc='white', ec='none', alpha=.8)
+
+
+def in_scene(w):
+    return w[0] > OUT_X
 
 
 def box(x, y, yaw_deg, length, width):
@@ -47,6 +56,9 @@ def main():
     ap.add_argument('--fps', type=float, default=10.)
     ap.add_argument('--every', type=int, default=1)
     ap.add_argument('--note', default='', help='a line under the title (the result, tools/bench_gifs.py)')
+    ap.add_argument('--perceived', action='store_true',
+                    help='also draw what the system perceived (static BEV, tracked people, forecast); by default only '
+                         'the true car, people and scene')
     a = ap.parse_args()
     d = Path(a.episode)
     meta = json.loads((d/'meta.json').read_text())
@@ -83,8 +95,15 @@ def main():
         name, _ = flow_at(t)
         labels.append('parking' if q['controller'] != 'flow' else (name or 'stage') if full else 'how_'+str(q.get('how') or 'flow'))
 
+    # where and when each walker left the scene (in the scene one frame, out the next)
+    left = []
+    for before, after in zip(frames[:-1], frames[1:]):
+        for wb, wa in zip(before['walkers'] or [], after['walkers'] or []):
+            if in_scene(wb) and not in_scene(wa):
+                left.append((after['t'], wb[0], wb[1]))
+
     poses = steps['pose']
-    xs = np.concatenate([poses[:, 0], [p['x'] for p in meta['parked']]])
+    xs =np.concatenate([poses[:, 0], [p['x'] for p in meta['parked']]])
     ys = np.concatenate([poses[:, 1], [p['y'] for p in meta['parked']]])
     # the view: the car's track, the goal and the props (a run that stood far from the goal still shows it)
     vx = np.concatenate([poses[:, 0], [meta['goal'][0]], [p['x'] for p in meta.get('props', [])]])
@@ -124,22 +143,43 @@ def main():
         for p in meta.get('props', []):
             ax.add_patch(Polygon(box(p['x'], p['y'], p['yaw'], p['length'], p['width']), closed=True, fc='#8C564B', ec='k', lw=.8))
         # perceived static BEV
-        if full:
+        if full and a.perceived:
             bits = np.unpackbits(steps['static'][k])[:320*200].astype(bool)
             wx, wy = to_world(pose, xe_cells[bits], ye_cells[bits])
             ax.scatter(wx, wy, s=1.2, c='#1F77B4', alpha=.35, lw=0)
-        # true walkers, perceived people (ego frame x, y, vx, vy, confidence)
-        for w in q['walkers']:
-            ax.add_patch(plt.Circle((w[0], w[1]), .35, color='#D62728', zorder=5))
-        for w in steps['walkers'][k]:
+        # true walkers in the scene (on top), where one left the scene (for LEFT_SECONDS); with --perceived also the
+        # perceived people (ego frame x, y, vx, vy, confidence): one with no true walker near it is the tracker
+        # holding a person who is no longer there - drawn faded and dashed so it does not read as a person
+        def label_at(x, y, dy):
+            """a label beside a marker, on the side away from the car, dy m up (-) or down (+) on the picture"""
+            side_ = -1. if x < pose[0] else 1.
+            label_at.ha = 'right' if side_ < 0 else 'left'
+            return x+side_*.7, y+dy
+        real = [(w[0], w[1]) for w in q['walkers'] if in_scene(w)]
+        for x, y in real:
+            ax.add_patch(plt.Circle((x, y), .4, fc='#D62728', ec='white', lw=1.2, zorder=8))
+        for when, x, y in left:
+            if 0. <= t-when <= LEFT_SECONDS:
+                ax.add_patch(plt.Circle((x, y), .4, fill=False, ec='#D62728', lw=1.4, ls='--', zorder=8))
+                ax.text(*label_at(x, y, -.5), '보행자 퇴장', color='#D62728', fontsize=8, ha=label_at.ha, va='center',
+                        zorder=9, bbox=LABEL_BOX)
+        ghosts = 0
+        for w in steps['walkers'][k] if a.perceived else []:
             if w[4] > .5:
                 px, py = to_world(pose, w[0], w[1])
                 vx, vy = to_world((0., 0., pose[2]), w[2], w[3])
-                ax.plot(px, py, 'x', color='#FF7F0E', ms=10, mew=2.5, zorder=6)
-                ax.arrow(px, py, vx, vy, color='#FF7F0E', width=.06, zorder=6)
+                ghost = all(math.hypot(px-x, py-y) > GHOST_M for x, y in real)
+                ghosts += ghost
+                style = dict(alpha=.45, ls='--') if ghost else dict(alpha=1., ls='-')
+                ax.add_patch(plt.Circle((px, py), .4, fill=False, ec='#FF7F0E', lw=2, zorder=6, **style))
+                if math.hypot(vx, vy) > .2:
+                    ax.arrow(px, py, vx, vy, color='#FF7F0E', width=.06, zorder=6, alpha=style['alpha'])
+                if ghost:
+                    ax.text(*label_at(px, py, .5), '추적 잔상', color='#C05A00', fontsize=8, ha=label_at.ha, va='center',
+                            zorder=9, bbox=LABEL_BOX)
         # trail, forecast, car
         ax.plot(poses[:k+1, 0], poses[:k+1, 1], color='#555555', lw=1)
-        if full:
+        if full and a.perceived:
             f = steps['forecast'][k]
             fw = np.array([to_world(pose, u, v) for u, v, _ in f])
             ax.plot(fw[:, 0], fw[:, 1], ':', color='k', lw=1.2)
@@ -158,19 +198,27 @@ def main():
                  ('운전: %s' % ('회피 주행' if q['controller'] == 'flow' else '주차 주행'), 12, COLOR[driver]),
                  ('', 6, 'k')]
         if q['controller'] == 'flow' and not full:
-            act = q.get('flow_action') or [0., 0., 0.]
-            lines += [('안전 필터 선택: %s' % HOW.get(q.get('how'), '-'), 12, COLOR[driver]),
-                      ('명령: 조향 %+.2f  속도 %+.2f  %s' % (act[0], act[1], {1: '전진', -1: '후진'}.get(int(round(act[2])), '정지')), 10, 'k')]
-        if q['controller'] == 'flow' and full:
+            lines += [('안전 필터 선택: %s' % HOW.get(q.get('how'), '-'), 12, COLOR[driver])]
+        if q['controller'] == 'flow' and full and a.perceived:
             lines += [('회피 의도: %s' % KOREAN.get(intent or '', '-'), 12, COLOR.get(intent, 'k')),
                       ('안전 필터 선택: %s' % HOW.get(q.get('how'), '-'), 10, 'k'),
                       ('(전문가 라벨, 참고용: %s)' % (teacher or '-'), 9, '#777777')]
-        gate = q.get('gate') or {}
-        if gate.get('arbiter'):
-            lines += [('', 6, 'k'), ('충돌 위험 P(보행자) %.2f  P(장애물) %.2f' % tuple(gate['arbiter']), 10, 'k')]
-        lines += [('', 6, 'k'), ('범례', 10, 'k'), ('파란 점: 카메라로 인식한 장애물', 9, '#1F77B4'),
-                  ('주황 x·화살표: 인식한 보행자·속도', 9, '#FF7F0E'), ('빨간 원: 실제 보행자', 9, '#D62728'),
-                  ('갈색: 정적 장애물   회색: 주차 차량', 9, '#8C564B'), ('초록 점선: 목표 칸   검은 점선: 예상 경로', 9, '#2CA02C')]
+        if a.perceived:
+            gate = q.get('gate') or {}
+            if gate.get('arbiter'):
+                lines += [('', 6, 'k'), ('충돌 위험 P(보행자) %.2f  P(장애물) %.2f' % tuple(gate['arbiter']), 10, 'k')]
+            people = '실제 보행자 %d명 · 인식 %d명' % (len(real), sum(1 for w in steps['walkers'][k] if w[4] > .5))
+            lines += [('', 6, 'k'), (people+(' (추적 잔상 %d)' % ghosts if ghosts else ''), 10, 'k')]
+            legend = [('파란 점: 카메라로 인식한 장애물', 9, '#1F77B4'),
+                      ('빨간 원: 실제 보행자 (점선: 장면을 떠난 자리)', 9, '#D62728'),
+                      ('주황 원·화살표: 추적기가 인식한 보행자·속도', 9, '#FF7F0E'),
+                      ('흐린 주황 점선 원: 실제 보행자 없는 추적 잔상', 9, '#C05A00'),
+                      ('갈색: 정적 장애물   회색: 주차 차량', 9, '#8C564B'), ('초록 점선: 목표 칸   검은 점선: 예상 경로', 9, '#2CA02C')]
+        else:
+            lines += [('', 6, 'k'), ('보행자 %d명' % len(real), 11, '#D62728')]
+            legend = [('빨간 원: 보행자 (점선: 장면을 떠난 자리)', 9, '#D62728'), ('회색 선: 차가 지나온 경로', 9, '#555555'),
+                      ('갈색: 정적 장애물   회색: 주차 차량', 9, '#8C564B'), ('초록 점선: 목표 칸', 9, '#2CA02C')]
+        lines += [('', 6, 'k'), ('범례', 10, 'k')]+legend
         y = .98
         for text, size, color in lines:
             side.text(0, y, text, fontsize=size, color=color, va='top', transform=side.transAxes)
