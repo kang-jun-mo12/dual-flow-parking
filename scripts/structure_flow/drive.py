@@ -72,7 +72,11 @@ POLES = ((276.3, -234.3), (294.8, -186.4), (294.7, -210.7), (294.7, -234.3), (27
 DEPTH = {c: c.replace('camera', 'depth') for c in CAMERAS}     # camera_front -> depth_front, as CAA names them
 CAMERA_OF = {d: c for c, d in DEPTH.items()}
 TOP_SIZE, TOP_HEIGHT = (500, 800), 20.         # the top camera: 20 m wide, 32 m long on the ground
-TOP_FOV = 2*math.degrees(math.atan(10./TOP_HEIGHT))
+# TOP_VIEW_WIDTH=W (m): a closer look, W wide on the ground (the image keeps its 5:8 shape, 50 px per m at least)
+TOP_WIDTH = float(os.environ.get('TOP_VIEW_WIDTH', '20') or 20)
+if TOP_WIDTH != 20.:
+    TOP_SIZE = (max(500, int(round(50*TOP_WIDTH))), max(800, int(round(80*TOP_WIDTH))))
+TOP_FOV = 2*math.degrees(math.atan(TOP_WIDTH/2/TOP_HEIGHT))
 
 
 def schedule(n, slots):
