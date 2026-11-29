@@ -61,7 +61,7 @@ class Runtime:
         past = list(world.get('history') or [])
         history = [past[-k] if len(past) >= k else (past[0] if past else pose) for k in range(1, D.HISTORY+1)]
         vector = D.vector(float(world['speed']), float(world['steer']), bool(world['reverse']), pose, goal, condition,
-                          history, self.previous_intent, self.elapsed)
+                          history, self.previous_intent, self.elapsed, bool(world.get('refused')))
         return pose, goal, static, walkers, vector
 
     @torch.no_grad()
@@ -76,17 +76,21 @@ class Runtime:
         bev = F.bev_truth(t(pose), t(goal), t(static, torch.bool), w) if self.mode == 'truth' else None
         context, _ = self.model.encode(bev, v, w)
         probability = torch.softmax(self.model.intent(context).float(), 1)[0]
-        out = []
         order = probability.argsort(descending=True).tolist()
-        for rank, intent in enumerate(order if self.fallback else order[:2]):
-            cond = self.model.condition(context, torch.tensor([intent], device=device))
-            gears = self.model.gear(cond).view(F.STEPS, 3).argmax(-1).cpu().numpy().astype(np.int64)
-            mean = self.model.sample(cond, 1, noise=0.)[0]
-            more = self.model.sample(cond, SAMPLES-1)[0] if rank < 2 else mean[:0]
-            for chunk in torch.cat((mean, more)).cpu().numpy().astype(np.float32):
-                chunk = chunk.copy()
-                chunk[gears == 1, 1] = 0.
-                out.append(dict(actions=chunk, gears=gears.copy(), intent=int(intent), probability=float(probability[intent])))
+        order = order if self.fallback else order[:2]
+        # every chunk of every intent in one batch: the mean of each, SAMPLES-1 samples of the two likeliest
+        conds = self.model.condition(context.expand(len(order), -1), torch.tensor(order, device=device))
+        gears = self.model.gear(conds).view(len(order), F.STEPS, 3).argmax(-1).cpu().numpy().astype(np.int64)
+        rows = [rank for rank in range(len(order)) for _ in range(SAMPLES if rank < 2 else 1)]
+        first = [n == 0 or rows[n] != rows[n-1] for n in range(len(rows))]
+        noise = torch.randn(len(rows), F.STEPS, F.ACTION, device=device, generator=self.generator)
+        noise[torch.tensor(first, device=device)] = 0.
+        chunks = self.model.sample_rows(conds[torch.tensor(rows, device=device)], noise).cpu().numpy().astype(np.float32)
+        out = []
+        for rank, chunk in zip(rows, chunks):
+            chunk[gears[rank] == 1, 1] = 0.
+            out.append(dict(actions=chunk, gears=gears[rank].copy(), intent=int(order[rank]),
+                            probability=float(probability[order[rank]])))
         return out
 
     def executed(self, actions, gears, intent):

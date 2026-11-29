@@ -320,8 +320,9 @@ FLOW_CASES = dict(head_on=(['front'], 0),
                   prop_cross=(['cross'], 1),
                   prop_head_on=(['front'], 1),
                   behind_reverse=(['toward_back'], 0),    # the behind_demo scenes
-                  head_on_close=(['front_close'], 0))     # the walker stands ahead and sets off close, so the car
+                  head_on_close=(['front_close'], 0),     # the walker stands ahead and sets off close, so the car
 #                                                           backs off first, then goes round it
+                  prop_only=([], 1))       # one prop, no walker; not in CASE_ORDER, scheduled explicitly
 CASE_ORDER = ('head_on', 'head_on_two', 'cross_props', 'behind_cross', 'prop_cross', 'prop_head_on', 'behind_reverse',
               'head_on_close')
 # Both directions: flip reverses the scene frame's v, so the car comes at the slot from the lot's end instead of its
@@ -329,6 +330,9 @@ CASE_ORDER = ('head_on', 'head_on_two', 'cross_props', 'behind_cross', 'prop_cro
 # walker from behind); a case that then lacks its run-up (props go 3.5 m past the start ..
 # scene_server.FLOW_PROP_CLEAR before the slot, 3 m apart) is not scheduled.
 CASE_RUNWAY = {0: 9., 1: 10., 2: 12.}       # props -> least metres from the car's start to the slot
+# the collection of the clean data set (FLOW_TRAIN_WIDE=1): wider ranges
+TRAIN_WIDE = os.environ.get('FLOW_TRAIN_WIDE', '') == '1'
+WIDE_RUN = 3.               # m before the slot: the shortest start of a case without props
 
 
 def lot_back(frame, aisle):
@@ -416,6 +420,9 @@ class NonYieldingWalkers(HardcoreWalkers):
             if not behind_demo:
                 self.start_v = start_v = case_start_v(f, aisle, case)
                 assert start_v is not None, ('no room for the case', slot, flip, case)
+                if TRAIN_WIDE:      # ... anywhere from close before the slot to there
+                    least = CASE_RUNWAY[FLOW_CASES[case][1]] if FLOW_CASES[case][1] else WIDE_RUN
+                    self.start_v = start_v = -rng.uniform(min(least, -start_v), -start_v)
         if behind_demo:
             # the car starts 12 m past the slot, so it has to back up to where the reverse parking starts, and a
             # walker comes from behind along the aisle straight at it: the backward detour
@@ -443,7 +450,7 @@ class NonYieldingWalkers(HardcoreWalkers):
                     route, trigger = [(ends[0], v), (ends[1], v)], dict(kind='v_at_least', v=v-rng.uniform(4., 8.))
                 elif kind == 'behind':
                     # from behind in the car's direction, near the bumpers (beside the car's line)
-                    u = aisle+side*rng.uniform(1.6, 2.0)
+                    u = aisle+side*(rng.uniform(.3, 2.) if TRAIN_WIDE else rng.uniform(1.6, 2.0))
                     route, trigger = [(u, start_v-rng.uniform(6., 10.)), (u, 14.)], dict(kind='at_once')
                     pace = rng.uniform(1.2, 1.5)
                 else:
@@ -452,7 +459,10 @@ class NonYieldingWalkers(HardcoreWalkers):
                     # at a car that parks)
                     # on the car's way (0.6-1.3 m off the centre line): farther out it passes beside the car and
                     # the Flow does not take over
-                    u = aisle+side*rng.uniform(.6, 1.3)
+                    # (the collection: down to straight at the car where the start has room behind to back aside -
+                    # 14.5 m of lot)
+                    u = aisle+side*(rng.uniform(0. if start_v-self.back >= 14.5 else .6, 1.3) if TRAIN_WIDE
+                                    else rng.uniform(.6, 1.3))
                     if kind == 'front_after' and 'front_0' in self.leads:
                         # the second walker follows the first on its side of the aisle, within 0.3 m of its line
                         # (on the other side it would come down the lane the car has moved onto for the first)
@@ -464,7 +474,9 @@ class NonYieldingWalkers(HardcoreWalkers):
                         v0 = start_v+rng.uniform(12., 16.)
                         v0 = min(v0, self.front-1.)
                         route, trigger = [(u, v0), (u, max(start_v-12., self.back+.5))], \
-                            dict(kind='v_at_least', v=v0-rng.uniform(5., 8.))
+                            dict(kind='v_at_least', v=v0-rng.uniform(5., 8.), stood_s=1.5)
+                        # ... or once the car, having left its start, has stood 1.5 s: a car that stops short of
+                        # that line for the standing walker would wait for a walker that waits for the car
                         self.paths[name] = [f.world(*p) for p in route]
                         self.plan[name] = trigger
                         self.paces[name] = pace
@@ -572,18 +584,25 @@ class NonYieldingWalkers(HardcoreWalkers):
         depth = 2.5-(f.local(box[0], box[1])[0]-abs(box[2])*box[4]-abs(box[3])*box[5])
         ev = ego.get_velocity()
         ready = contract.reverse_entry_ready(u, v, heading, reversing, math.hypot(ev.x, ev.y), depth, .3)
+        if math.hypot(ev.x, ev.y) > .1:
+            self.standing_since = None
+        elif getattr(self, 'standing_since', None) is None:
+            self.standing_since = t
+        stood = 0. if getattr(self, 'standing_since', None) is None else t-self.standing_since
         for w in self.walkers:
             if w['phase'] != 'waiting':
                 continue
             plan = self.plan[w['name']]
-            if (plan['kind'] == 'at_once' or (plan['kind'] == 'v_at_least' and v >= plan['v'])
+            waited = bool(plan['kind'] == 'v_at_least' and plan.get('stood_s') and v < plan['v']
+                          and abs(v-self.start_v) >= 1. and stood >= plan['stood_s'])
+            if (plan['kind'] == 'at_once' or (plan['kind'] == 'v_at_least' and v >= plan['v']) or waited
                     or (plan['kind'] == 'reversing_in' and ready)
                     or (plan['kind'] == 'after' and v <= plan.get('max_v', 1e9)
                         and any(o['name'] == plan['name'] and (o['phase'] == 'cleared' or (o['phase'] == 'walking'
                                 and t-o.get('t0', t) > 1. and f.local(*o['position'])[1] < v-3.)) for o in self.walkers))) \
                     and self.appear(w, ego_xy):
                 w.update(phase='walking', waypoint=1, t0=t, navigation_status='triggered', anchor=w['position'], moved_at=t)
-                self.events.append(dict(name=w['name'], t=round(t, 2), ego_uv=[u, v]))
+                self.events.append(dict(name=w['name'], t=round(t, 2), ego_uv=[u, v], **(dict(why='stood') if waited else {})))
         for w in self.walkers:
             command = (0., 0.)
             if w['phase'] == 'walking':
@@ -635,3 +654,64 @@ class NonYieldingWalkers(HardcoreWalkers):
 
 
 PEDESTRIAN_HALF_M = .35
+
+
+# ---------------------------------------------------------------- the ParkingScenes pedestrian (evaluation)
+
+class ParkingScenesWalker:
+    """The pedestrian of ParkingScenes (haonan-ai/ParkingScenes, tool/data_generator.py and tool/world.py, Town04_Opt)
+    on the DDP benchmark's starts: one walker set down 2 m along world x and 10-30 m back along world y from the car's
+    start (not below y -239.8), walking along +y at 1.2 m/s from the start of the episode, never reacting to the car.
+    It leaves the scene at the lot's end (y -178). The car starts exactly as in the DDP evaluator."""
+    SPEED = 1.2
+    END_Y = -178.
+
+    def __init__(self, start, seed):
+        import types
+        rng = random.Random(int(seed))
+        self.ego_start = start
+        x, y, _ = start
+        self.point = (x+2., max(y+rng.uniform(-30., -10.), -239.8))
+        self.frame = types.SimpleNamespace(v_sign=1)
+        self.events, self.triggers, self.order = [], {}, ['parkingscenes']
+        self.walkers = []
+
+    def start(self, rng):
+        return self.ego_start
+
+    def corridor_points(self):
+        return []           # ParkingScenes keeps no slot free for the walker
+
+    def spawn(self, spawn_fn, blueprints, rng):
+        actor = spawn_fn(rng.choice(blueprints), self.point, 90.)
+        if actor is None:
+            return 'parkingscenes'
+        end = (self.point[0], self.END_Y)
+        self.walkers.append(dict(actor=actor, id=actor.id, name='parkingscenes', scene='parkingscenes',
+                                 x=self.point[0], y=self.point[1], vx=0., vy=self.SPEED, t0=0., stop=1e9,
+                                 position=self.point, velocity=(0., 0.), route=[self.point, end], waypoint=1, goal=end,
+                                 arrived=False, waiting_ticks=0, detour_count=0, navigation_status='walking',
+                                 phase='walking'))
+        return None
+
+    def step(self, t, ego, reversing):
+        import carla
+        for w in self.walkers:
+            location, velocity = w['actor'].get_location(), w['actor'].get_velocity()
+            w['position'], w['velocity'] = (location.x, location.y), (velocity.x, velocity.y)
+            if w['phase'] == 'walking' and w['position'][1] > self.END_Y:
+                w['phase'], w['arrived'], w['navigation_status'] = 'cleared', True, 'left_the_scene'
+                w['actor'].set_simulate_physics(False)
+                w['actor'].set_transform(carla.Transform(carla.Location(x=240., y=-200., z=.5)))
+            if w['phase'] == 'walking':
+                walk(w['actor'], (0., self.SPEED) if t >= 0. else (0., 0.))
+        return [[w['position'][0], w['position'][1], w['velocity'][0], w['velocity'][1]] for w in self.walkers]
+
+    def futures(self, transform, steps=40, dt=.1):
+        out = []
+        for w in self.walkers:
+            p = np.array(w['position'], float)
+            v = np.array((0., self.SPEED)) if w['phase'] == 'walking' else np.zeros(2)
+            local = [to_local(transform, *(p+v*dt*k))[:2] for k in range(steps+1)]
+            out.append(dict(positions=[list(q) for q in local], half_length=PEDESTRIAN_HALF_M, half_width=PEDESTRIAN_HALF_M))
+        return out

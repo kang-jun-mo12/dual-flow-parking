@@ -1,0 +1,63 @@
+#!/bin/bash
+# The obstacle benchmark (scripts/structure_flow/bench_scenes.py) on one CARLA 0.9.11 server that is already running:
+# the DDP evaluation's 96 episodes (16 goal slots x 6 starts) with one obstacle case each, in one weather.
+# usage: CARLA_EGG=path/to/carla-0.9.11-py3.7-*.egg [PY311=python] [PY37=python3.7] [ORACLE=1]
+#            ./run_benchmark.sh OUT_FOLDER WEATHER [CARLA_PORT] [EPISODES.json]
+#   WEATHER       same | mild | large (the DDP evaluator's weather sets)
+#   EPISODES.json a JSON list of episode numbers 0..95 (default: all 96)
+#   ORACLE=1      the privileged teacher (training/teacher.py, reads the simulator's objects) drives every take-over
+#                 instead of the avoidance Flow: the check that every episode can be parked (tools/bench_verify.py)
+#   IMAGES=1      also save the 6 camera images at 10 Hz (camera_*/NNNN.png; TOP_VIEW=1 adds a camera from above)
+# Episodes already in OUT_FOLDER are not driven again. The summary: python tools/bench_summary.py OUT_FOLDER
+OUT=${1:?usage: run_benchmark.sh OUT_FOLDER WEATHER [CARLA_PORT] [EPISODES.json]}
+WEATHER=${2:?WEATHER: same, mild or large}
+PORT=${3:-2000}; CELLS=${4:-}
+PY311=${PY311:-python}; PY37=${PY37:-python3.7}
+: "${CARLA_EGG:?CARLA_EGG: the carla 0.9.11 egg of Python 3.7}"
+here() { pwd -W 2>/dev/null || pwd; }                # a Windows path under Git Bash: the Pythons are native
+ROOT=$(cd "$(dirname "$0")" && here)
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && here)
+export CARLA_EGG BENCH_DIR="$ROOT/scripts/structure_flow"
+W="$ROOT/weights"
+[ -f "$W/ddp_frontend.pt" ] || { echo "weights/ddp_frontend.pt is missing: download it from the Release (README)"; exit 1; }
+if [ -n "$CELLS" ]; then
+  LIST=$($PY311 -c "import json,sys;print(' '.join(map(str,json.load(open(sys.argv[1])))))" "$CELLS" | tr -d '\r')
+else
+  LIST=$(seq 0 95)
+fi
+TEACHER=""; [ "$ORACLE" = "1" ] && TEACHER="--teacher $ROOT/training --teacher-drives 1"
+cd "$ROOT/scripts" || exit 1
+
+$PY311 -u structure_flow/system_server.py --port 6510 --refiner "$W/bev_refiner.pt" --flow "$W/avoidance_flow.pt" \
+  --arbiter "$W/arbiter.pt" $TEACHER > "$OUT/system.log" 2>&1 < /dev/null &
+SYSTEM=$!
+$PY311 -u structure_flow/model_server.py "$W/parking_model.pt" --port 6410 > "$OUT/model.log" 2>&1 < /dev/null &
+MODEL=$!
+stop() { kill $SYSTEM $MODEL ${SCENE:-} 2>/dev/null; }
+trap stop EXIT
+ready() {       # ready LOG WORDS PID: the process says it listens, or it has ended
+  until grep -q "$2" "$1" 2>/dev/null; do
+    kill -0 "$3" 2>/dev/null || { echo "failed: $1"; tail -5 "$1"; exit 1; }
+    sleep 1
+  done
+}
+ready "$OUT/model.log" "model ready" $MODEL
+ready "$OUT/system.log" "listening" $SYSTEM
+$PY311 -u structure_flow/scene_server.py "$OUT" --port 6315 --model-port 6410 > "$OUT/scene.log" 2>&1 < /dev/null &
+SCENE=$!
+ready "$OUT/scene.log" "listening" $SCENE
+
+drive() {       # drive N [--fresh]: one episode
+  $PY37 -u structure_flow/drive.py "$OUT" --port "$PORT" --server-port 6315 --first "$1" --last $(($1+1)) --count 1 \
+    --renderer dx --depth 0 --images ${IMAGES:-0} --walkers ddpobs --weather "$WEATHER" --flow-port 6510 $2 2>&1 \
+    | grep -v "^WARNING" | tee -a "$OUT/client.log" | grep "^ep"
+}
+for n in $LIST; do
+  ls -d "$OUT"/ep$(printf %05d $n)_* > /dev/null 2>&1 && continue
+  drive $n
+  if tail -1 "$OUT/client.log" | grep -q "parked spawn failed"; then     # actors left on the server: the map anew
+    rm -rf "$OUT"/$(tail -1 "$OUT/client.log" | cut -d' ' -f1)
+    drive $n --fresh
+  fi
+done
+$PY311 "$ROOT/tools/bench_summary.py" "$OUT"

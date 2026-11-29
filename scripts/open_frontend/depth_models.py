@@ -51,8 +51,9 @@ class UniDepthV2:
             # half precision: faster for the 6 images, the same depth
             if self.intrinsics is None:
                 depth = self.model.infer(rgb)['depth'][:, 0]
-            else:       # one image at a time: infer() builds one camera for the batch (a batch of K fails in its reshape)
-                depth = torch.cat([self.model.infer(image[None], self.intrinsics)['depth'][:, 0] for image in rgb])
+            else:       # the 6 images in one batch with the one pinhole they share (its rays broadcast over the batch:
+                        # a batch of 6 cameras fails in unproject()); the same depth as one image at a time
+                depth = self.model.infer(rgb, self.intrinsics)['depth'][:, 0]
         return depth.float().cpu().numpy()
 
 

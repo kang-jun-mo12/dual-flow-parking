@@ -183,14 +183,16 @@ class FlowNet(nn.Module):
 
 
 class BevFlow(nn.Module):
-    def __init__(self, bev=True, width=128, queries=8, previous=True, blind=()):
+    def __init__(self, bev=True, width=128, queries=8, previous=True, blind=(), dropout=0., vec=None):
         super().__init__()
         self.bev = bev
+        self.vec = D.VEC if vec is None else int(vec)     # 54: checkpoints from before the `refused` input
+        self.drop = nn.Dropout(dropout)         # on the context every head reads (train --dropout)
         self.blind = tuple(blind)
         # previous False: the tail of the previous plan and the previous intent are not read. A student fed its own
         # last answer tends to keep answering `wait` after a walker has gone by
         self.previous = previous
-        self.vector = nn.Sequential(nn.Linear(D.VEC+(0 if bev else 5*D.WALKERS), 256), nn.SiLU(), nn.Linear(256, width))
+        self.vector = nn.Sequential(nn.Linear(self.vec+(0 if bev else 5*D.WALKERS), 256), nn.SiLU(), nn.Linear(256, width))
         if bev:
             self.encoder = nn.Sequential(nn.Conv2d(BEV_CHANNELS, 32, 5, 2, 2, bias=False), nn.GroupNorm(8, 32), nn.SiLU(),
                                          Res(32, 64, 2), Res(64, 96, 2), Res(96, width, 1))
@@ -212,6 +214,8 @@ class BevFlow(nn.Module):
 
     def encode(self, bev, vector, walkers=None):
         """context [B, 256] and the BEV feature map (None without a BEV)."""
+        if vector.shape[1] != self.vec:      # rows or a model from before the `refused` input
+            vector = vector[:, :self.vec] if vector.shape[1] > self.vec else F.pad(vector, (0, self.vec-vector.shape[1]))
         if not self.previous or self.blind:
             vector = vector.clone()
         if not self.previous:
@@ -226,13 +230,21 @@ class BevFlow(nn.Module):
         feature = self.encoder(bev)
         memory = (feature+self.rows+self.cols).flatten(2).transpose(1, 2)
         read = self.reader(torch.cat((token, self.queries.expand(len(bev), -1, -1)+token), 1), memory)
-        return self.context(read.flatten(1)), feature
+        return self.drop(self.context(read.flatten(1))), feature
 
     def condition(self, context, intent):
         return torch.cat((context, self.intent_embedding(intent)), 1)
 
     def footprint_logits(self, feature, context):
         return self.footprint(feature*(1+self.footprint_film(context)[:, :, None, None]))[:, 0]
+
+    @torch.no_grad()
+    def sample_rows(self, cond, noise, steps=8):
+        """One chunk per row of the conditions [N, 288], from the noise [N, 4, 2] (zeros: the chunk of the mean)."""
+        x = noise
+        for k in range(steps):
+            x = x+self.flow(x, torch.full((len(cond),), k/steps, device=cond.device), cond)/steps
+        return torch.stack((x[..., 0].clamp(-1., 1.), x[..., 1].clamp(0., 1.)), -1)
 
     @torch.no_grad()
     def sample(self, condition, count=1, steps=8, noise=1.):
@@ -260,6 +272,8 @@ class Rows:
         self.walkers_perceived = torch.from_numpy(z['walkers_perceived']) if 'perceived' in z.files else None
         self.data = {k: torch.from_numpy(z[k]) for k in ('pose', 'goal', 'walkers', 'vector', 'actions', 'gears', 'intent',
                                                          'trajectory', 'trajectory_mask', 'change')}
+        if self.data['vector'].shape[1] < D.VEC:        # rows from before the `refused` input: not refused
+            self.data['vector'] = F.pad(self.data['vector'], (0, D.VEC-self.data['vector'].shape[1]))
         self.episode = z['episode']
         slots = np.array([e['slot'] for e in self.episodes])[self.episode]
         held = np.isin(slots, VALIDATION_SLOTS)
@@ -290,7 +304,7 @@ def footprint_target(trajectory, mask):
     return (inside & (mask[..., None, None] > .5)).any(1).float()
 
 
-def losses(model, bev, batch, weights, previous_dropout=.5):
+def losses(model, bev, batch, weights, previous_dropout=.5, smooth=0.):
     vector = batch['vector']
     if previous_dropout:
         drop = torch.rand(len(vector), device=vector.device) < previous_dropout
@@ -299,7 +313,7 @@ def losses(model, bev, batch, weights, previous_dropout=.5):
     context, feature = model.encode(bev, vector, batch['walkers'])
     logits = model.intent(context)
     weight = weights[batch['intent']]*torch.where(batch['change'], 3., 1.)
-    intent_loss = (F.cross_entropy(logits, batch['intent'], reduction='none')*weight).sum()/weight.sum()
+    intent_loss = (F.cross_entropy(logits, batch['intent'], reduction='none', label_smoothing=smooth)*weight).sum()/weight.sum()
     cond = model.condition(context, batch['intent'])
     x1 = batch['actions']
     x0 = torch.randn_like(x1)
@@ -404,11 +418,12 @@ def train(args):
     print('rows: train', len(train_index), 'validation', len(rows.validation), 'episodes', len(rows.episodes), flush=True)
     counts = np.bincount(rows.data['intent'][train_index].numpy(), minlength=INTENT_COUNT)
     weights = torch.tensor((counts.max()/np.maximum(counts, 1))**.5, dtype=torch.float32, device=device)
-    model = BevFlow(bev=args.bev != 'none', previous=not args.no_previous, blind=args.blind).to(device)
+    model = BevFlow(bev=args.bev != 'none', previous=not args.no_previous, blind=args.blind, width=args.width,
+                    dropout=args.dropout).to(device)
     print('parameters', sum(p.numel() for p in model.parameters()), 'bev', args.bev, 'previous', not args.no_previous,
           'blind', args.blind, flush=True)
     average = copy.deepcopy(model).eval()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.decay)
     per_epoch = len(train_index)//args.batch
     scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=args.lr, total_steps=args.epochs*per_epoch, pct_start=.05)
     scaler = torch.amp.GradScaler('cuda')
@@ -427,7 +442,7 @@ def train(args):
             if rng.random() < .5:
                 bev, batch = mirror(bev, batch)
             with torch.autocast('cuda', dtype=torch.float16):
-                loss, parts = losses(model, bev, batch, weights)
+                loss, parts = losses(model, bev, batch, weights, smooth=args.smooth)
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
@@ -450,7 +465,7 @@ def train(args):
                 p = row['validation_perceived'] = evaluate(average, rows, rows.validation[rows.perceived[rows.validation]],
                                                            args.bev, perceived=True)
                 score += p['steer_error_predicted_intent']+p['speed_error_predicted_intent']+(1-p['intent_accuracy'])
-            state = dict(model=average.state_dict(), bev=args.bev, previous=not args.no_previous, blind=tuple(args.blind),
+            state = dict(model=average.state_dict(), bev=args.bev, previous=not args.no_previous, blind=tuple(args.blind), vec=D.VEC,
                          epoch=epoch, metrics=v, metrics_perceived=p,
                          intents=D.INTENTS,
                          validation_slots=VALIDATION_SLOTS, config=vars(args))
@@ -466,7 +481,9 @@ def train(args):
 
 def load(checkpoint, device='cuda'):
     saved = torch.load(checkpoint, map_location=device, weights_only=False)
-    model = BevFlow(bev=saved['bev'] != 'none', previous=saved.get('previous', True), blind=saved.get('blind', ())).to(device)
+    config = saved.get('config') or {}
+    model = BevFlow(bev=saved['bev'] != 'none', previous=saved.get('previous', True), blind=saved.get('blind', ()),
+                    width=config.get('width', 128), dropout=config.get('dropout', 0.), vec=saved.get('vec', 54)).to(device)
     model.load_state_dict(saved['model'])
     return model.eval(), saved
 
@@ -485,6 +502,10 @@ def main():
     t.add_argument('--every', type=int, default=4, help='validate every so many epochs')
     t.add_argument('--fraction', type=float, default=1., help='share of the training episodes (learning curve)')
     t.add_argument('--seed', type=int, default=0)
+    t.add_argument('--width', type=int, default=128, help='width of the BEV encoder and its reader')
+    t.add_argument('--dropout', type=float, default=0., help='dropout on the context')
+    t.add_argument('--smooth', type=float, default=0., help='label smoothing of the intent')
+    t.add_argument('--decay', type=float, default=1e-4, help='weight decay')
     t.add_argument('--no-previous', action='store_true', help='the previous plan and intent are not inputs')
     t.add_argument('--blind', nargs='*', default=[], choices=sorted(BLIND), help='inputs of the vector the model does not read')
     t.add_argument('--perceived', type=float, default=0., help='share of the rows with a perceived BEV (bev_perceived.py) '

@@ -5,9 +5,8 @@
 #   model_server.py    parking model                                                               (Python 3.11, GPU)
 #   scene_server.py    the scene of an episode (slot, props, walkers), the parking plan's check    (Python 3.11)
 #   drive.py           CARLA client: cameras, supervisor, path tracker, control                    (Python 3.7)
-# usage: CARLA_EGG=path/to/carla-0.9.11-py3.7-*.egg [PY311=python] [PY37=python3.7] [SCREEN=perceived] [WATCH=1]
+# usage: CARLA_EGG=path/to/carla-0.9.11-py3.7-*.egg [PY311=python] [PY37=python3.7] [WATCH=1]
 #            ./run_system.sh OUT_FOLDER [CARLA_PORT] [FIRST_EPISODE] [EPISODES]
-# SCREEN=perceived: the safety check reads the perceived world state (default: the simulator's objects).
 # WATCH=1: the server window follows the car from above, in real time.
 OUT=${1:?usage: run_system.sh OUT_FOLDER [CARLA_PORT] [FIRST_EPISODE] [EPISODES]}
 PORT=${2:-2000}; FIRST=${3:-0}; COUNT=${4:-1}
@@ -22,7 +21,7 @@ W="$ROOT/weights"
 cd "$ROOT/scripts" || exit 1
 
 $PY311 -u structure_flow/system_server.py --port 6510 --refiner "$W/bev_refiner.pt" --flow "$W/avoidance_flow.pt" \
-  --arbiter "$W/arbiter.pt" ${SCREEN:+--screen "$SCREEN"} > "$OUT/system.log" 2>&1 < /dev/null &
+  --arbiter "$W/arbiter.pt" > "$OUT/system.log" 2>&1 < /dev/null &
 SYSTEM=$!
 $PY311 -u structure_flow/model_server.py "$W/parking_model.pt" --port 6410 > "$OUT/model.log" 2>&1 < /dev/null &
 MODEL=$!

@@ -85,7 +85,7 @@ def folders_of(roots):
 
 def split(folders):
     """The goal slots the avoidance Flow holds out are held out here too: its closed-loop test on those slots must
-    read a BEV the refiner was not trained on (ep00045_s19_0: slot 19)."""
+    read a BEV the refiner was not trained on."""
     def slot(folder):
         return int(os.path.basename(folder).split('_')[1][1:])
     return ([f for f in folders if slot(f) not in VALIDATION_SLOTS], [f for f in folders if slot(f) in VALIDATION_SLOTS])

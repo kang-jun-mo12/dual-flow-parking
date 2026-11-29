@@ -19,6 +19,7 @@ Output: FOLDER/bev_evidence.npz (frames, evidence, velocity, scales, timing) and
 usage (Python 3.11, from scripts/): python structure_flow/bev_evidence.py ROOT [--worker i --workers n] [--check OUT.png]
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -76,37 +77,56 @@ class Evidence:
         self.frontend = OpenFrontend(YoloWorld(CARLA_WEIGHTS, CARLA_PROMPTS, device=device), make_depth(depth, device), config)
         self.rays = [G.pixel_rays()@G.EGO_FROM_OPTICAL[c][:3, :3].T for c in range(len(G.CAMERAS))]      # ego directions
         self.origins = [G.EGO_FROM_OPTICAL[c][:3, 3] for c in range(len(G.CAMERAS))]
+        self.pool = ThreadPoolExecutor(1)
+        self.ray_tensor = torch.as_tensor(np.stack(self.rays), dtype=torch.float32, device=device)
+        self.origin_tensor = torch.as_tensor(np.stack(self.origins), dtype=torch.float32, device=device)[:, None, None]
 
     def reset(self):
         self.frontend.reset()
+
+    def segment(self, images, target):
+        """The DDP segmentation probabilities [3, 200, 200] (row = 100 + 10 x) and the seconds it took."""
+        torch = self.torch
+        started = time.perf_counter()
+        with torch.no_grad(), torch.autocast('cuda', dtype=torch.float16, enabled=self.device != 'cpu'):
+            # half precision: the same segmentation, less time
+            pixels = torch.stack([self.rig.prepare_image(image) for image in images])[None].to(self.device)
+            out = self.ddp(pixels, self.intrinsics, self.extrinsics, torch.tensor([target], dtype=torch.float32).to(self.device))
+            ddp = torch.softmax(out['segmentation'][0].float(), 0).cpu().numpy()
+        return ddp, time.perf_counter()-started
+
+    def point_counts(self, depth):
+        """Every depth pixel as an ego point, counted per cell and height band (ground, low, high) on the GPU:
+        uint8 [3, ROWS, COLS]."""
+        torch, G = self.torch, self.G
+        with torch.no_grad():
+            d = torch.from_numpy(np.ascontiguousarray(depth)).to(self.device, torch.float32)
+            smooth = torch.from_numpy(np.stack(self.frontend.smooth)).to(self.device)
+            points = self.ray_tensor*d[..., None]+self.origin_tensor
+            x, y, z = points[..., 0], points[..., 1], points[..., 2]
+            row = torch.floor((T.X_HALF-x)/T.CELL).nan_to_num(-1., -1., -1.).long()
+            col = torch.floor((y+T.Y_HALF)/T.CELL).nan_to_num(-1., -1., -1.).long()
+            inside = (row >= 0) & (row < T.ROWS) & (col >= 0) & (col < T.COLS) & torch.isfinite(z)
+            index = (row*T.COLS+col)
+            bands = ((z-G.GROUND_Z).abs() <= GROUND_BAND,
+                     (z > G.GROUND_Z+LOW[0]) & (z <= G.GROUND_Z+LOW[1]) & smooth,
+                     (z > G.GROUND_Z+HIGH[0]) & (z <= G.GROUND_Z+HIGH[1]) & smooth)
+            counts = torch.stack([torch.bincount(index[inside & band], minlength=T.ROWS*T.COLS) for band in bands])
+            return counts.clamp(max=255).to(torch.uint8).view(3, T.ROWS, T.COLS).cpu().numpy()
 
     def __call__(self, images, target, stamp, pose):
         """images [6, 300, 400, 3] RGB uint8 (rig.CAMERAS order), target (x m, y m, yaw deg) in the ego frame,
         stamp s, pose (x, y, yaw deg). Returns evidence uint8 [C, ROWS, COLS], velocity float16 [2, ROWS, COLS],
         the objects and a dict of timings."""
-        torch, G = self.torch, self.G
+        G = self.G
         started = time.perf_counter()
-        with torch.no_grad():
-            pixels = torch.stack([self.rig.prepare_image(image) for image in images])[None].to(self.device)
-            out = self.ddp(pixels, self.intrinsics, self.extrinsics, torch.tensor([target], dtype=torch.float32).to(self.device))
-            ddp = torch.softmax(out['segmentation'][0].float(), 0).cpu().numpy()          # [3, 200, 200], row = 100 + 10 x
-        ddp_seconds = time.perf_counter()-started
-        front = self.frontend(images, target, stamp=stamp, pose=pose)
+        pending = self.pool.submit(self.segment, images, target)        # the DDP front end beside the open one: its
+        # GPU time overlaps the CPU work of lifting the boxes
+        front = self.frontend(images, target, stamp=stamp, pose=pose, layers=False)
+        ddp, ddp_seconds = pending.result()
         evidence = np.zeros((len(CHANNELS), T.ROWS, T.COLS), np.uint8)
         velocity = np.zeros((2, T.ROWS, T.COLS), np.float16)
-        counts = np.zeros((3, T.ROWS*T.COLS), np.int32)
-        for camera, dmap in enumerate(front['depth']):
-            points = self.rays[camera]*dmap[..., None]+self.origins[camera]
-            x, y, z = points[..., 0].ravel(), points[..., 1].ravel(), points[..., 2].ravel()
-            row, col, inside = cells(x, y)
-            inside &= np.isfinite(z)
-            smooth = self.frontend.smooth[camera].ravel()
-            index = row*T.COLS+col
-            for band, keep in enumerate((np.abs(z-G.GROUND_Z) <= GROUND_BAND,
-                                         (z > G.GROUND_Z+LOW[0]) & (z <= G.GROUND_Z+LOW[1]) & smooth,
-                                         (z > G.GROUND_Z+HIGH[0]) & (z <= G.GROUND_Z+HIGH[1]) & smooth)):
-                counts[band] += np.bincount(index[inside & keep], minlength=T.ROWS*T.COLS)
-        evidence[:3] = np.clip(counts, 0, 255).reshape(3, T.ROWS, T.COLS)
+        evidence[:3] = self.point_counts(front['depth'])
         objects = []
         for obj in front['objects']:
             category = int(obj['category'])
@@ -122,6 +142,7 @@ class Evidence:
         first = int(round((T.X_HALF-G.BEV_HALF)/T.CELL))
         evidence[6, first:first+G.BEV_SIZE] = np.round(255*ddp[1][::-1]).astype(np.uint8)
         evidence[7, first:first+G.BEV_SIZE] = np.round(255*ddp[2][::-1]).astype(np.uint8)
+        self.last_objects = objects      # evaluation copy: kept for the server's log
         timing = dict(front['timing'], ddp=ddp_seconds, all=time.perf_counter()-started)
         return evidence, velocity, objects, timing, front['scales']
 

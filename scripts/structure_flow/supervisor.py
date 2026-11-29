@@ -17,6 +17,8 @@ parked cars, props and poles, and the walkers' true way of the next seconds.
 """
 import json
 import math
+import os
+import time
 from multiprocessing.connection import Client
 
 import numpy as np
@@ -30,9 +32,27 @@ SPECS = dict(half_length=4.7917795/2, half_width=2.16345/2, rear_axle_to_center=
 DECISION_TICKS = 6          # 0.2 s at 30 Hz, the Flow's action step
 EPISODE_SECONDS = 90.       # the worker's elapsed-fraction scale (five_scenario_contract episode_timeout_s)
 AISLE_FROM_SLOT = 5.45      # slot centre to aisle centre line (the lot's geometry)
-STAGE_PAST = 5.             # m past the slot centre (safety.STAGE_PAST): the CAA / DDP reverse start
-STAGE_MAX = 7.5             # ... to this (safety.STAGE_MAX)
+STAGE_PAST, STAGE_MAX, STAGE_LATERAL, STAGE_HEADING = (float(v) for v in os.environ.get('FPS_STAGE', '5.0,6.3,0.25,4').split(','))     # safety.py
 STAGE_SECONDS = 25.
+HANDBACK_ON_STOP = os.environ.get('FLOW_HANDBACK', '') == 'stop'
+# FLOW_SWITCH=arbiter: who drives is the arbiter's answer alone - the Flow while the plan's way is blocked or the parking
+# model is not ready to take the car from here (its third output), the parking model else. No staged box, no call back
+# after two plans without a way in, no look at the start pose, no limit on the staging time.
+SWITCH_ARBITER = os.environ.get('FLOW_SWITCH', 'arbiter') == 'arbiter'
+READY_ON, READY_OFF = (float(v) for v in os.environ.get('FLOW_READY', '0.4,0.1').split(','))
+# collection with the arbiter's switching: FLOW_DWELL=LO,HI - the hand-over at the start box is the rule's (the driver's
+# chunk is a stop inside the staged box) after the car has stood there LO..HI s (the arbiter's rows of that state)
+DWELL = tuple(float(v) for v in os.environ['FLOW_DWELL'].split(',')) if os.environ.get('FLOW_DWELL') else None
+# FLOW_HANDOVER=plan (with FLOW_SWITCH=arbiter): the parking model is asked while the Flow drives (drive.py) and gets
+# the car when the Flow has arrived, its latest answer is a plan, the way is not blocked and the car stands inside
+# HANDOVER_NET - the arbiter's `ready` output is not read
+HANDOVER_PLAN = os.environ.get('FLOW_HANDOVER', 'plan') == 'plan'
+# m past the slot from .. to, m off the aisle line, deg - or no net at all (the default)
+HANDOVER_NET = tuple(float(v) for v in os.environ.get('FLOW_HANDOVER_NET', '4.5,7.5,0.6,10').split(',')) if os.environ.get('FLOW_HANDOVER_NET', '4.5,7.5,0.6,10') else None
+HANDOVER_STAND = os.environ.get('FLOW_HANDOVER_STAND', '1') == '1'
+OFFER_FRESH, OFFERS_LOST = 1., 3        # s a plan offered stays good; answers without a way in until `refused`
+REFUSED_NEAR = (.3, 1.)     # m, deg: the car still stands where the parking model had no way in (the arbiter reads it)
+REFUSED_AWAY = 1.           # m from there until the Flow's `refused` input lets go
 ARBITER_ON, ARBITER_OFF = .5, .3     # the learned arbiter (bev_arbiter.py): in above ON, a conflict still above OFF
 REENTRY_QUIET_S = 3.        # after a hand-back props do not call the Flow back for this long (walkers do)
 FRONT_CLEAR = dict(trigger_m=5.5, wait_s=.6, stopped_kmh=.5)
@@ -61,6 +81,11 @@ class FlowDriver:
             raise RuntimeError('Flow worker: {}'.format(self.status))
         # a collection server with the perception in the loop (system_server.py --perceive) wants the cameras
         self.perceives = bool(self.status.get('perceive'))
+        # what the server's safety check reads: only 'truth' (a comparison) is sent the simulator's objects
+        self.truth = self.status.get('screen') == 'truth'
+        self.labels = bool(self.status.get('labels'))       # training: the teacher's labels are made from the simulator
+        # the decision of one step takes effect at the next one: the 0.2 s it takes to compute
+        self.late = float(self.status.get('latency', 0.)) > 0.
         # ... and one with the learned arbiter (--arbiter) gives its verdict with the perception's reply
         self.arbitrates = bool(self.status.get('arbiter'))
 
@@ -70,7 +95,7 @@ class FlowDriver:
         self.goal, self.statics = goal, np.asarray(statics, float).reshape(-1, 5)
         self.props = [list(map(float, p)) for p in props]
         self.gate = relevance.RelevanceGate(dict(GATE_CONFIG), SPECS)
-        self.active, self.started = False, False
+        self.active, self.started, self.flowing = False, False, False
         self.clear_since = None
         self.hand_back = False
         self.quiet_until = -1.
@@ -80,8 +105,66 @@ class FlowDriver:
         self.unsafe = 0
         self.poses = []             # the car's pose at the last decision steps (0.2 s apart), newest last
         self.viewed = False
+        self.map, self.seen_walkers = None, []
+        self.pending, self.hows, self.seconds = (False, None), {}, []
+        self.restage, self.restages = False, 0
+        self.dwell_until, self.given, self.dwells = None, False, 0
+        self.arrived, self.offer, self.offer_lost, self.offers = False, None, 0, [0, 0]
+        self.refused_pose, self.refused_left, self.refused_real, self.ready = None, True, False, True
+        self.how = None
         self.gate_log = None        # the gate's verdict of the latest decision step (drive keeps it per frame)
         self.arbiter_p, self.arbiter_active, self.arbiter_clear = None, False, None
+
+    def note_refused(self, transform, real=True):
+        """The parking model had no way into the slot from here (real False: pretended, for training rows)."""
+        self.refused_pose = (transform.location.x, transform.location.y, transform.rotation.yaw)
+        self.refused_left, self.refused_real = False, bool(real)
+
+    def note_accepted(self):
+        self.refused_pose, self.refused_left = None, True
+
+    def refused_distance(self, transform):
+        x, y, yaw = self.refused_pose
+        return math.hypot(transform.location.x-x, transform.location.y-y), abs((transform.rotation.yaw-yaw+180.) % 360.-180.)
+
+    def refused(self, transform):
+        """The Flow's input: refused, until the car has been REFUSED_AWAY from where (or a plan is taken)."""
+        if self.refused_pose is None:
+            return False
+        if not self.refused_left and self.refused_distance(transform)[0] >= REFUSED_AWAY:
+            self.refused_left = True
+        return not self.refused_left
+
+    def refused_local(self, transform):
+        """The arbiter's input: the car stands where the parking model truly had no way in."""
+        if self.refused_pose is None or not self.refused_real or not self.refused(transform):
+            return False        # ... and has not left since (coming back is a new try)
+        distance, turned = self.refused_distance(transform)
+        return distance <= REFUSED_NEAR[0] and turned <= REFUSED_NEAR[1]
+
+    def note_offer(self, t, valid, transform, speed):
+        """The parking model's answer to an ask made while the Flow drives (HANDOVER_PLAN): a plan with a way in or not."""
+        self.offer = (t, bool(valid))
+        self.offers[0 if valid else 1] += 1
+        if valid or abs(speed) >= .3:
+            self.offer_lost = 0
+            return
+        self.offer_lost += 1
+        if self.offer_lost >= OFFERS_LOST:      # no way in from where the Flow stopped: it has to leave the place
+            self.offer_lost = 0
+            self.note_refused(transform)
+
+    def in_net(self, transform):
+        gx, gy, gyaw = self.goal
+        cx, cy = gx+AISLE_FROM_SLOT*math.cos(gyaw), gy+AISLE_FROM_SLOT*math.sin(gyaw)
+        yaw = math.radians(transform.rotation.yaw)
+        ax, ay = -math.sin(gyaw), math.cos(gyaw)
+        if ax*math.cos(yaw)+ay*math.sin(yaw) < 0:
+            ax, ay = -ax, -ay
+        dx, dy = transform.location.x-cx, transform.location.y-cy
+        s, lateral = ax*dx+ay*dy, -ay*dx+ax*dy
+        heading = abs(math.atan2(-ay*math.cos(yaw)+ax*math.sin(yaw), ax*math.cos(yaw)+ay*math.sin(yaw)))
+        return HANDOVER_NET[0] <= s <= HANDOVER_NET[1] and abs(lateral) <= HANDOVER_NET[2] and heading <= math.radians(HANDOVER_NET[3])
 
     def staged(self, transform):
         """safety.staged in the world: on the aisle centre line (5.45 m from the slot centre on the side the
@@ -96,7 +179,21 @@ class FlowDriver:
         dx, dy = transform.location.x-cx, transform.location.y-cy
         s, lateral = ax*dx+ay*dy, -ay*dx+ax*dy
         heading = abs(math.atan2(-ay*math.cos(yaw)+ax*math.sin(yaw), ax*math.cos(yaw)+ay*math.sin(yaw)))
-        return STAGE_PAST <= s <= STAGE_MAX and abs(lateral) <= .4 and heading <= math.radians(8.)
+        return STAGE_PAST <= s <= STAGE_MAX and abs(lateral) <= STAGE_LATERAL and heading <= math.radians(STAGE_HEADING)
+
+    def competent(self, transform):
+        """True where the parking model may take the car (measured; its data start before the slot):
+        coming along the aisle towards the slot, up to STAGE_MAX past it, near the centre line and parallel to it."""
+        gx, gy, gyaw = self.goal
+        cx, cy = gx+AISLE_FROM_SLOT*math.cos(gyaw), gy+AISLE_FROM_SLOT*math.sin(gyaw)
+        yaw = math.radians(transform.rotation.yaw)
+        ax, ay = -math.sin(gyaw), math.cos(gyaw)
+        if ax*math.cos(yaw)+ay*math.sin(yaw) < 0:
+            ax, ay = -ax, -ay
+        dx, dy = transform.location.x-cx, transform.location.y-cy
+        s, lateral = ax*dx+ay*dy, -ay*dx+ax*dy
+        heading = abs(math.atan2(-ay*math.cos(yaw)+ax*math.sin(yaw), ax*math.cos(yaw)+ay*math.sin(yaw)))
+        return s <= STAGE_MAX and abs(lateral) <= .6 and heading <= math.radians(10.)
 
     def stage_inside(self, transform):
         """True if the car can stand where the reverse parking starts (staged()) inside the lot: its front at
@@ -196,8 +293,9 @@ class FlowDriver:
                     gear_shift_speed_kmh=.25, gear_hold_remaining_s=0., gear_shift_settle_remaining_s=0.,
                     gear_request_confirm_s=0., gear_shift_settle_s=0., gear_min_hold_s=0., candidate_direction=0,
                     candidate_confirm_progress=0., unified_policy_active=True)
-        observation = dict(vector=vector.tolist(), flow_static_physical_mask=self.static_mask(transform).tolist(),
-                           flow_boundary_polygon_xy=None)
+        observation = dict(vector=vector.tolist())
+        if self.truth:
+            observation['flow_static_physical_mask'] = self.static_mask(transform).tolist()
         return observation, info
 
     def perceive(self, t, transform, cameras, tracker=None, speed=0., applied=None):
@@ -206,7 +304,7 @@ class FlowDriver:
         sequence. Returns the seconds it took there."""
         message = dict(cmd='perceive', t=t, first=not self.viewed,
                        pose=[transform.location.x, transform.location.y, transform.rotation.yaw],
-                       goal=[float(g) for g in self.goal])
+                       goal=[float(g) for g in self.goal], refused_local=self.refused_local(transform))
         if tracker is not None:
             # what the gate forecasts in update(): the car's centre along the plan left, 3 s every 0.1 s - the arbiter
             # reads the same (and the server keeps it with the episode)
@@ -223,10 +321,35 @@ class FlowDriver:
             raise RuntimeError('Flow worker perception: {}'.format(reply))
         self.viewed = True
         self.arbiter_p = reply.get('arbiter')
+        self.map, self.seen_walkers = reply.get('map'), reply.get('walkers')
+        self.seconds.append(float(reply.get('seconds', 0.)))
         return float(reply.get('seconds', 0.))
 
     def update(self, t, transform, speed, applied, walkers, tracker, base_steer, futures=None):
-        """Every DECISION_TICKS: run the gate; while it holds, one Flow decision. True while the Flow drives."""
+        """Every DECISION_TICKS: one decision. With the latency on, what it gives is driven from the next decision
+        step on (the one before is driven until then). True while the Flow drives."""
+        held = self.action
+        began = time.time()
+        flowing = self.decide(t, transform, speed, applied, walkers, tracker, base_steer, futures)
+        if self.seconds:
+            self.seconds[-1] += time.time()-began
+        if flowing:
+            self.hows[self.how] = self.hows.get(self.how, 0)+1
+        if not self.late:
+            if flowing and not self.flowing:
+                self.steer = float(applied.steer)
+            self.flowing = flowing
+            return flowing
+        (now, action), self.pending = self.pending, (flowing, self.action if flowing else None)
+        self.action = action if now else held
+        if now and not self.flowing:
+            self.steer = float(applied.steer)       # the wheel is where the tracker left it
+        self.flowing = now
+        return now
+
+    def decide(self, t, transform, speed, applied, walkers, tracker, base_steer, futures=None):
+        """Run the gate; while it holds, one Flow decision. True while the Flow should drive. The walkers and futures of
+        the simulator go into the log, and to the server only when its check reads the truth."""
         tracks = self.tracks(transform, walkers)
         pose = [transform.location.x, transform.location.y, transform.rotation.yaw]
         history, self.poses = list(self.poses), (self.poses+[pose])[-6:]
@@ -239,7 +362,7 @@ class FlowDriver:
         if self.arbitrates and self.arbiter_p is not None:
             # the learned arbiter in the rule's place: is the plan's way blocked, by a walker, by a prop - with the
             # rule's own timing (active with a conflict, let go after gate_clear_s without one)
-            p_walker, p_prop = self.arbiter_p
+            p_walker, p_prop = self.arbiter_p[:2]
             level = ARBITER_OFF if self.arbiter_active else ARBITER_ON
             walker_conflict = p_walker >= level
             if walker_conflict or p_prop >= level:
@@ -252,7 +375,38 @@ class FlowDriver:
             self.gate_log.update(arbiter=[round(float(p_walker), 4), round(float(p_prop), 4)],
                                  arbiter_active=bool(self.arbiter_active))
             report = dict(report, active=self.arbiter_active)
-        if self.active and self.hand_back and self.hand_back_at_start:
+            if SWITCH_ARBITER and len(self.arbiter_p) > 2:
+                p_ready = float(self.arbiter_p[2])
+                self.ready = p_ready >= (READY_OFF if self.ready else READY_ON)
+                if DWELL:           # collection: the rule's hand-over after a dwell (see DWELL)
+                    if self.refused(transform):
+                        self.ready, self.dwell_until, self.given = False, None, False
+                    elif self.active:
+                        self.given = False
+                        if self.hand_back and self.staged(transform) and abs(speed) < .3:
+                            if self.dwell_until is None:
+                                self.dwell_until = t+DWELL[0]+(DWELL[1]-DWELL[0])*float(np.random.random())
+                                self.dwells += 1
+                            self.ready = self.given = t >= self.dwell_until
+                        else:
+                            self.dwell_until = None
+                    elif self.given:
+                        self.ready = True
+                    self.gate_log.update(dwell=self.dwell_until is not None, given=bool(self.given))
+                if HANDOVER_PLAN:       # the parking model's own answer in the arbiter's `ready` place
+                    if self.active:
+                        fresh = self.offer is not None and self.offer[1] and t-self.offer[0] <= OFFER_FRESH
+                        self.given = bool(fresh and (abs(speed) < .3 or not HANDOVER_STAND)
+                                          and (HANDOVER_NET is None or self.in_net(transform)))
+                    self.ready = bool(self.given)
+                    self.gate_log.update(ready_state=bool(self.ready), arrived=bool(self.arrived),
+                                         offer=None if self.offer is None else bool(self.offer[1]))
+                self.gate_log.update(ready=round(p_ready, 4), ready_state=bool(self.ready))
+                report = dict(report, active=self.arbiter_active or not self.ready)
+        switched = SWITCH_ARBITER and self.arbitrates and self.arbiter_p is not None and len(self.arbiter_p) > 2
+        if switched:
+            self.restage = self.hand_back = False
+        if not switched and self.active and self.hand_back and self.hand_back_at_start:
             # the Flow is done (at the reverse parking's start, or no way there): hand back whatever the gate says
             # - it forecasts the planner's old path, which may still run through a prop
             self.active, self.hand_back = False, False
@@ -260,17 +414,27 @@ class FlowDriver:
             self.link.recv()
             self.quiet_until = t+REENTRY_QUIET_S
             return False
+        if self.restage:            # the parking model has no way into the slot from here: the Flow brings the car back to
+            # where the reverse parking starts
+            self.restage = False
+            if not self.active:
+                self.restages += 1
+                report, walker_conflict = dict(report, active=True), True
         if not self.active and t < self.quiet_until and not walker_conflict:
             return False            # just handed back: the planner's new path gets a moment before props count
         if report['active']:
             self.clear_since = None
-        elif self.active and self.hand_back_at_start:
+        elif not switched and self.active and self.hand_back_at_start:
             # the walkers are clear; the Flow leads the car on until it is past the slot on the aisle centre line,
             # parallel to it (the parking planner reverses in from there), at most STAGE_SECONDS
             if self.clear_since is None:
                 self.clear_since = t
             # (where that start lies past the lot's end, the parking model drives again once the walkers are clear)
-            if (not self.staged(transform) and self.stage_inside(transform) and not self.hand_back
+            # FLOW_HANDBACK=stop: the Flow keeps the car until it says it is done (it stops where the reverse parking
+            # starts), as a teacher-led takeover does - not handed back the moment the car rolls into the staged box
+            # (handed over rolling, 1.2 - 2.2 deg off the aisle, the parking model had no way in
+            # from there, the Flow was asked again and gave the car back at once, for good)
+            if ((HANDBACK_ON_STOP or not self.staged(transform)) and self.stage_inside(transform) and not self.hand_back
                     and t-self.clear_since < STAGE_SECONDS):
                 report = dict(report, active=True)
         if not report['active']:
@@ -285,27 +449,31 @@ class FlowDriver:
         # the props go into the policy's input as well (its 6 actor slots, class 'vehicle', standing, with their
         # size): the Flow goes round them, so it has to see them (and the worker's dynamic check keeps .12 m off)
         observation, info = self.observation(transform, speed, applied, base_steer, progress, t,
-                                             tracks+self.prop_tracks(transform))
+                                             tracks+self.prop_tracks(transform) if self.truth else [])
         cmd ='reposition_train_transition' if self.active else 'reposition_train_reset'
         if not self.active:
             self.activations += 1
         self.active = True
         message = dict(cmd=cmd, observation=observation, info=info, terminated=False, truncated=False, t=t)
-        if futures is not None:     # a collection server (system_server.py): the Oracle's inputs as well
+        if True:
             gx, gy, _, _ = to_local(transform, self.goal[0], self.goal[1])
             dyaw = (self.goal[2]-math.radians(transform.rotation.yaw)+math.pi) % (2*math.pi)-math.pi
-            message.update(futures=futures+self.prop_futures(transform), goal_local=[gx, gy, dyaw])
+            message.update(goal_local=[gx, gy, dyaw])
+            if self.truth or self.labels:
+                message.update(futures=(futures or [])+self.prop_futures(transform))
             # for the BEV Flow (bev_flow.py), which draws its own BEV: the car and the scene in the world, the control
             # applied up to now and the poses of the last decision steps
-            message['world'] = dict(pose=pose, goal=[float(g) for g in self.goal], speed=float(speed),
+            message['world'] = dict(pose=pose, goal=[float(g) for g in self.goal], speed=float(speed), refused=self.refused(transform),
                                     steer=float(applied.steer), reverse=bool(applied.reverse), history=history,
-                                    statics=self.statics.tolist())
+                                    statics=self.statics.tolist() if self.truth or self.labels else [])
         self.link.send(message)
         reply = self.link.recv()
         if not reply.get('ok', True) or reply.get('action') is None:
             raise RuntimeError('Flow worker reply: {}'.format(reply))
         self.action = [float(a) for a in reply['action']]
         self.hand_back = bool(reply.get('hand_back'))
+        self.arrived = bool(reply.get('arrived'))
+        self.how = reply.get('how')
         self.decisions += 1
         self.unsafe = int(reply.get('fallbacks', 0))
         return True

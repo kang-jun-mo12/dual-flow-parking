@@ -37,6 +37,7 @@ COARSE = 2                          # the corridor is drawn every second cell (0
 EVERY = 2                           # ... from every second forecast sample (0.2 s: the boxes overlap)
 HALF = (D.DF.SPECS['half_length']+D.DF.GATE_CONFIG['gate_margin_m'], D.DF.SPECS['half_width']+D.DF.GATE_CONFIG['gate_margin_m'])
 ON, OFF, CLEAR_STEPS = .5, .3, 3    # the supervisor: in above ON, out after 0.6 s (3 steps) below OFF
+AISLE_FROM_SLOT = 5.45              # supervisor.AISLE_FROM_SLOT
 _GRID = {}
 
 
@@ -76,21 +77,50 @@ class Block(nn.Module):
 
 
 class Arbiter(nn.Module):
-    def __init__(self, width=(32, 48, 96, 128)):
+    def __init__(self, width=(32, 48, 96, 128), version=1):
+        """version 2: a third output, P(the parking model is ready to take the car from here), and the car in the
+        aisle's frame at the goal slot and 'the parking model had no way in from here' among the inputs."""
         super().__init__()
+        self.version = version
         self.stem = nn.Sequential(nn.Conv2d(F.BEV_CHANNELS, width[0], 3, 2, 1, bias=False), nn.GroupNorm(8, width[0]), nn.SiLU())
         self.body = nn.Sequential(Block(width[0]+3, width[1], 2), Block(width[1], width[2], 2), Block(width[2], width[3], 2),
                                   Block(width[3], width[3]))
-        self.vector = nn.Sequential(nn.Linear(3, 32), nn.SiLU())
-        self.head = nn.Sequential(nn.Linear(2*width[3]+32, 128), nn.SiLU(), nn.Linear(128, 2))
+        self.vector = nn.Sequential(nn.Linear(3 if version == 1 else 8, 32), nn.SiLU())
+        self.head = nn.Sequential(nn.Linear(2*width[3]+32, 128), nn.SiLU(), nn.Linear(128, 2 if version == 1 else 3))
 
     def forward(self, bev, lane, vector):
         h = self.body(torch.cat((self.stem(bev), lane), 1))
         return self.head(torch.cat((h.amax((2, 3)), h.mean((2, 3)), self.vector(vector)), 1))
 
 
-def inputs(pose, goal, static, walkers, forecast, planned, speed, reverse, mirror=None):
-    """The model's three inputs from a batch on the device. mirror [B] bool: those rows left-right mirrored."""
+def logits_of(model, bev, lane, vector):
+    """The model's outputs; a `blind_ready` model's third (ready) from the inputs without the plan."""
+    out = model(bev, lane, vector)
+    if getattr(model, 'blind_ready', False):
+        none = torch.zeros(len(bev), dtype=torch.bool, device=bev.device)
+        bare = vector.clone()
+        bare[:, 2] = 0.         # planned
+        blind = model(bev, corridor(torch.zeros(len(bev), 31, 3, device=bev.device), none).to(lane.dtype), bare)
+        out = torch.cat((out[:, :2], blind[:, 2:]), 1)
+    return out
+
+
+def aisle(pose, goal):
+    """bev_flow_data.stage_features of a batch: s along the aisle from abreast of the goal slot, lateral, heading."""
+    yaw = torch.deg2rad(pose[:, 2])
+    c, s = torch.cos(yaw), torch.sin(yaw)
+    dx, dy = goal[:, 0]-pose[:, 0], goal[:, 1]-pose[:, 1]
+    gyaw = goal[:, 2]-yaw
+    cx, cy = c*dx+s*dy+AISLE_FROM_SLOT*torch.cos(gyaw), -s*dx+c*dy+AISLE_FROM_SLOT*torch.sin(gyaw)
+    ax, ay = -torch.sin(gyaw), torch.cos(gyaw)
+    sign = torch.where(ax < 0, -1., 1.)
+    ax, ay = sign*ax, sign*ay
+    return -(ax*cx+ay*cy), -(-ay*cx+ax*cy), torch.atan2(ay, ax)
+
+
+def inputs(pose, goal, static, walkers, forecast, planned, speed, reverse, mirror=None, refused=None):
+    """The model's three inputs from a batch on the device. mirror [B] bool: those rows left-right mirrored.
+    refused [B] bool (a version 2 model): the parking model had no way in from where the car stands."""
     bev = F.bev_truth(pose, goal, static, walkers)
     lane = corridor(forecast, planned)
     if mirror is not None and bool(mirror.any()):
@@ -100,6 +130,12 @@ def inputs(pose, goal, static, walkers, forecast, planned, speed, reverse, mirro
         bev = torch.where(mirror[:, None, None, None], flipped, bev)
         lane = torch.where(mirror[:, None, None, None], lane.flip(-1), lane)
     vector = torch.stack((speed/3., reverse.float(), planned.float()), 1)
+    if refused is not None:
+        along, lateral, heading = aisle(pose, goal)
+        if mirror is not None:
+            lateral, heading = torch.where(mirror, -lateral, lateral), torch.where(mirror, -heading, heading)
+        vector = torch.cat((vector, torch.stack(((along/10.).clamp(-2., 2.), (lateral/3.).clamp(-1.5, 1.5), torch.sin(heading),
+                                                 torch.cos(heading), refused.float()), 1)), 1)
     return bev, lane, vector
 
 
@@ -112,12 +148,18 @@ class Rows:
         slots = np.array([e['slot'] for e in self.episodes])[self.a['episode']]
         self.validation = np.isin(slots, D.VALIDATION_SLOTS)
         self.label = np.stack((self.a['walker'], self.a['prop']), 1).astype(np.float32)
+        # version 2 rows (build_rows.py arbiter): ready 1 / 0 as the parking model answered at that step, -1 not asked
+        self.version = 2 if 'ready' in self.a else 1
+        if self.version == 2:
+            self.known = self.a['ready'] >= 0
+            self.label = np.concatenate((self.label, (self.a['ready'] > 0).astype(np.float32)[:, None]), 1)
 
     def batch(self, index):
         d, a = self.device, self.a
         t = lambda v, dtype=torch.float32: torch.as_tensor(v, dtype=dtype, device=d)       # noqa: E731
         static = np.unpackbits(a['static'][index], axis=1)[:, :T.ROWS*T.COLS].reshape(-1, T.ROWS, T.COLS).astype(bool)
-        return dict(pose=t(a['pose'][index]), goal=t(a['goal'][index]), static=t(static, torch.bool),
+        more = dict(refused=t(a['refused_local'][index], torch.bool), known=t(self.known[index], torch.bool)) if self.version == 2 else {}
+        return dict(more, pose=t(a['pose'][index]), goal=t(a['goal'][index]), static=t(static, torch.bool),
                     walkers=t(a['walkers'][index]), forecast=t(a['forecast'][index]), planned=t(a['planned'][index], torch.bool),
                     speed=t(a['speed'][index]), reverse=t(a['reverse'][index], torch.bool), label=t(self.label[index]))
 
@@ -129,8 +171,8 @@ def predict(model, rows, index, batch=192):
     for start in range(0, len(index), batch):
         b = rows.batch(index[start:start+batch])
         with torch.autocast('cuda', dtype=torch.float16):
-            logits = model(*inputs(b['pose'], b['goal'], b['static'], b['walkers'], b['forecast'], b['planned'], b['speed'],
-                                   b['reverse']))
+            logits = logits_of(model, *inputs(b['pose'], b['goal'], b['static'], b['walkers'], b['forecast'], b['planned'], b['speed'],
+                                              b['reverse'], refused=b.get('refused') if model.version == 2 else None))
         out.append(torch.sigmoid(logits.float()).cpu().numpy())
     return np.concatenate(out)
 
@@ -191,7 +233,7 @@ def evaluate(model, rows, index, baseline=True):
     for e in np.unique(a['episode'][index]):
         part = np.nonzero(a['episode'][index] == e)[0]
         part = part[np.argsort(a['t'][index][part])]
-        mine = supervise(p[part].max(1))
+        mine = supervise(p[part][:, :2].max(1))
         theirs = a['active'][index][part]
         n, found, lags, false = onsets(mine, theirs)
         stats['steps'] += len(part)
@@ -235,6 +277,17 @@ def evaluate(model, rows, index, baseline=True):
                              found_within_0_4_s=stats['found'], mean_lag_s=round(.2*float(np.mean(stats['lags'])), 3) if stats['lags'] else None,
                              late_by_0_4_s=int(sum(1 for v in stats['lags'] if v >= 2)),
                              false_takeovers=stats['false'], false_per_minute=round(stats['false']/max(1e-6, stats['minutes']), 3))
+    if rows.version == 2 and p.shape[1] > 2:
+        known = rows.known[index]
+        y, score = rows.label[index, 2][known] > .5, p[known, 2]
+        hit = score >= .5
+        refused = a['refused_local'][index][known]
+        out['ready'] = dict(rows=int(known.sum()), not_ready=int((~y).sum()), accuracy=round(float((hit == y).mean()), 4),
+                            auc=round(auc(score, y), 4),
+                            not_ready_found=round(float((~hit & ~y).sum()/max(1, (~y).sum())), 4),
+                            ready_found=round(float((hit & y).sum()/max(1, y.sum())), 4),
+                            not_ready_without_refused=int((~y & ~refused).sum()),
+                            not_ready_found_without_refused=round(float((~hit & ~y & ~refused).sum()/max(1, (~y & ~refused).sum())), 4))
     if baseline:
         out['rule_on_perceived_people'] = dict(walker_accuracy=round(base['same']/max(1, base['steps']), 4),
                                                precision=round(base['hit']/max(1, base['said']), 4),
@@ -250,11 +303,18 @@ def train(args):
     train_index = np.nonzero(~rows.validation)[0]
     val_index = np.nonzero(rows.validation)[0]
     print('rows: train', len(train_index), 'validation', len(val_index), 'episodes', len(rows.episodes), flush=True)
-    model = Arbiter().to(device)
+    model = Arbiter(version=rows.version).to(device)
+    model.blind_ready = bool(args.blind_ready)
+    print('version', rows.version, 'ready rows', int(rows.known.sum()) if rows.version == 2 else 0, flush=True)
     print('parameters', sum(p.numel() for p in model.parameters()), flush=True)
     positive = rows.label[train_index].mean(0)
+    if rows.version == 2:           # ready: over the steps the parking model was asked at
+        k = train_index[rows.known[train_index]]
+        positive[2] = rows.label[k, 2].mean()
     # a miss costs more than a needless take-over: the positives weigh MISS times their balance
     weight = torch.tensor(args.miss*(1.-positive)/np.maximum(positive, 1e-3), dtype=torch.float32, device=device)
+    if rows.version == 2:           # ... balanced, no more: a ready step missed keeps the Flow driving for nothing
+        weight[2] = weight[2]/args.miss
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     steps = args.epochs*(len(train_index)//args.batch)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, args.lr, total_steps=steps, pct_start=.1)
@@ -270,10 +330,16 @@ def train(args):
             mirror = torch.rand(len(b['pose']), device=device) < .5
             with torch.no_grad():
                 bev, lane, vector = inputs(b['pose'], b['goal'], b['static'], b['walkers'], b['forecast'], b['planned'],
-                                           b['speed'], b['reverse'], mirror)
+                                           b['speed'], b['reverse'], mirror, b.get('refused'))
             with torch.autocast('cuda', dtype=torch.float16):
-                logits = model(bev, lane, vector)
-            loss = NF.binary_cross_entropy_with_logits(logits.float(), b['label'], pos_weight=weight)
+                logits = logits_of(model, bev, lane, vector)
+            loss = NF.binary_cross_entropy_with_logits(logits.float(), b['label'], pos_weight=weight, reduction='none')
+            if rows.version == 2:       # the third output only where the parking model was asked
+                mask = torch.ones_like(loss)
+                mask[:, 2] = b['known'].float()*args.ready
+                loss = (loss*mask).sum()/mask.sum().clamp(min=1.)
+            else:
+                loss = loss.mean()
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(optimizer)
@@ -285,8 +351,9 @@ def train(args):
         if epoch % args.every == 0 or epoch == args.epochs:
             row['validation'] = evaluate(model, rows, val_index, baseline=False)
             v = row['validation']
-            score = v['walker']['auc']+v['prop']['auc']+v['supervised']['agreement_with_the_rule']
-            state = dict(model=model.state_dict(), epoch=epoch, metrics=v, validation_slots=D.VALIDATION_SLOTS, rows=str(args.rows))
+            score = v['walker']['auc']+v['prop']['auc']+v['supervised']['agreement_with_the_rule']+v.get('ready', {}).get('auc', 0.)
+            state = dict(model=model.state_dict(), version=rows.version, epoch=epoch, metrics=v, validation_slots=D.VALIDATION_SLOTS, rows=str(args.rows),
+                         blind_ready=bool(args.blind_ready))
             torch.save(state, os.path.join(args.out, 'last.pt'))
             if best is None or score > best:
                 best = score
@@ -299,8 +366,9 @@ def train(args):
 
 def load(checkpoint, device='cuda'):
     saved = torch.load(checkpoint, map_location=device, weights_only=False)
-    model = Arbiter().to(device)
+    model = Arbiter(version=saved.get('version', 1)).to(device)
     model.load_state_dict(saved['model'])
+    model.blind_ready = bool(saved.get('blind_ready', False))
     return model.eval(), saved
 
 
@@ -313,13 +381,14 @@ class Runtime:
         self.device = device
 
     @torch.no_grad()
-    def __call__(self, pose, goal, static, walkers, forecast, planned, speed, reverse):
+    def __call__(self, pose, goal, static, walkers, forecast, planned, speed, reverse, refused=False):
         t = lambda v, dtype=torch.float32: torch.as_tensor(np.asarray(v), dtype=dtype, device=self.device)[None]    # noqa: E731
         with torch.autocast('cuda', dtype=torch.float16):
-            logits = self.model(*inputs(t(pose), t(goal), t(static, torch.bool), t(walkers), t(forecast), t(planned, torch.bool),
-                                        t(speed), t(reverse, torch.bool)))
+            logits = logits_of(self.model, *inputs(t(pose), t(goal), t(static, torch.bool), t(walkers), t(forecast), t(planned, torch.bool),
+                                                   t(speed), t(reverse, torch.bool),
+                                                   refused=t(bool(refused), torch.bool) if self.model.version == 2 else None))
         p = torch.sigmoid(logits.float())[0].cpu().numpy()
-        return float(p[0]), float(p[1])
+        return tuple(float(v) for v in p)       # P walker, P prop (, P ready)
 
 
 def main():
@@ -332,6 +401,8 @@ def main():
     t.add_argument('--batch', type=int, default=96)
     t.add_argument('--lr', type=float, default=1e-3)
     t.add_argument('--miss', type=float, default=2., help='weight of a missed conflict against a needless take-over')
+    t.add_argument('--ready', type=float, default=3., help='weight of the ready output in the loss (its rows are few)')
+    t.add_argument('--blind-ready', action='store_true', help='the ready output reads no plan (no forecast, planned False)')
     t.add_argument('--every', type=int, default=2)
     t.add_argument('--seed', type=int, default=0)
     e = sub.add_parser('eval')

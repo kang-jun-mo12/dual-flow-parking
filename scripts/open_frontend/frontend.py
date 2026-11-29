@@ -267,9 +267,10 @@ class OpenFrontend:
         return G.raster_points(np.concatenate(clouds), cfg.unknown_min_points) & ~self.ego
 
     # ------------------------------------------------------------------ main
-    def __call__(self, images, target, stamp=None, pose=None):
+    def __call__(self, images, target, stamp=None, pose=None, layers=True):
         """images [6, 300, 400, 3] RGB uint8 in rig.CAMERAS order; target (x m, y m, yaw deg) in the ego frame;
-        stamp seconds; pose (x, y, yaw deg) of the ego in the world, for the tracker."""
+        stamp seconds; pose (x, y, yaw deg) of the ego in the world, for the tracker.
+        layers=False: only the objects and the depth (the evidence BEV draws its own layers)."""
         cfg = self.cfg
         timing, started = {}, time.perf_counter()
         boxes = self.detector(images)
@@ -287,6 +288,9 @@ class OpenFrontend:
         stamp = time.time() if stamp is None else stamp
         objects = self.tracker.update(objects, stamp, pose)
 
+        if not layers:
+            timing['total'] = time.perf_counter()-started
+            return dict(objects=objects, depth=depth, boxes=boxes, scales=scales, timing=timing)
         layers = {name: np.zeros((G.BEV_SIZE, G.BEV_SIZE), bool) for name in LAYERS}
         for obj in objects:
             name = CATEGORY_NAMES[obj['category']]

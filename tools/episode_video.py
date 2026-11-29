@@ -1,0 +1,188 @@
+"""A recorded episode as a top-down animation (GIF) from what the run stored, no rerun:
+the perceived static BEV (steps.npz, what the safety check and the arbiter saw), the perceived people, the true parked
+cars / props / walkers (meta.json, frames.json), the car coloured by who drives, the Flow's intent and the teacher's label.
+usage: python tools/episode_video.py EPISODE_DIR OUT.gif [--fps 10] [--every 1]
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation, PillowWriter
+from matplotlib.patches import Polygon, Rectangle
+import numpy as np
+
+plt.rcParams['font.family'] = 'Malgun Gothic'
+plt.rcParams['axes.unicode_minus'] = False
+INTENTS = ('stage', 'wait', 'forward_left', 'forward_right', 'back_left', 'back_right', 'back_away', 'forward_away')
+KOREAN = {'stage': '정렬', 'wait': '기다림', 'forward_left': '앞·왼쪽 우회', 'forward_right': '앞·오른쪽 우회',
+          'back_left': '뒤로·왼쪽', 'back_right': '뒤로·오른쪽', 'back_away': '뒤로 물러남', 'forward_away': '앞으로 비켜감',
+          'parking': '주차 주행'}
+COLOR = {'stage': '#4C78A8', 'wait': '#E45756', 'forward_left': '#72B7B2', 'forward_right': '#17BECF', 'back_left': '#B279A2',
+         'back_right': '#FF9DA6', 'back_away': '#F58518', 'forward_away': '#9D755D', 'parking': '#2CA02C', 'how_flow': '#4C78A8', 'how_evade': '#F58518', 'how_short': '#B279A2', 'how_stand': '#E45756'}
+HALF_L, HALF_W = 2.4, 1.08
+HOW = {'flow': '첫 안전 후보', 'evade': '회피 우선', 'short': '단기 안전 후보', 'stand': '정지'}
+
+
+def box(x, y, yaw_deg, length, width):
+    a = math.radians(yaw_deg)
+    c, s = math.cos(a), math.sin(a)
+    pts = [(u, v) for u, v in ((length/2, width/2), (length/2, -width/2), (-length/2, -width/2), (-length/2, width/2))]
+    return [(x+c*u-s*v, y+s*u+c*v) for u, v in pts]
+
+
+def to_world(pose, xe, ye):
+    a = math.radians(pose[2])
+    c, s = math.cos(a), math.sin(a)
+    return pose[0]+c*xe-s*ye, pose[1]+s*xe+c*ye
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('episode')
+    ap.add_argument('out')
+    ap.add_argument('--fps', type=float, default=10.)
+    ap.add_argument('--every', type=int, default=1)
+    ap.add_argument('--note', default='', help='a line under the title (the result, tools/bench_gifs.py)')
+    a = ap.parse_args()
+    d = Path(a.episode)
+    meta = json.loads((d/'meta.json').read_text())
+    frames = json.loads((d/'frames.json').read_text())
+    # a test run (no teacher) keeps no steps.npz / flow_decisions.npz: frames.json alone, every 0.2 s - no perceived
+    # static mask, no forecast, the safety check's choice in place of the Flow's intent
+    full = (d/'steps.npz').exists() and (d/'flow_decisions.npz').exists()
+    if full:
+        steps = dict(np.load(d/'steps.npz'))
+        flow = np.load(d/'flow_decisions.npz', allow_pickle=True)
+        ft, fi, fs = flow['t'], flow['student_intent'], flow['target_source']
+    else:
+        picked = frames[::2]
+        steps = dict(t=np.array([q['t'] for q in picked]), pose=np.array([(q['x'], q['y'], q['yaw']) for q in picked]),
+                     walkers=np.array([np.asarray(q.get('perceived') or np.zeros((3, 5)), float) for q in picked]))
+        ft = fi = fs = np.zeros(0)
+    T = steps['t']
+    rows, cols = np.divmod(np.arange(320*200), 200)             # bev_truth grid: 320 x 200, 0.1 m, x 16 .. -16, y -10 .. 10
+    xe_cells, ye_cells = 16.-(rows+.5)*.1, (cols+.5)*.1-10.
+
+    def at_frame(t):
+        return frames[min(len(frames)-1, int(round(t*10)))]
+
+    def flow_at(t):
+        k = np.searchsorted(ft, t+1e-6)-1
+        if k < 0 or t-ft[k] > .25:
+            return None, None
+        return INTENTS[int(fi[k])], str(fs[k])
+
+    # who drives and with what intent, for the timeline under the map
+    labels = []
+    for t in T:
+        q = at_frame(t)
+        name, _ = flow_at(t)
+        labels.append('parking' if q['controller'] != 'flow' else (name or 'stage') if full else 'how_'+str(q.get('how') or 'flow'))
+
+    poses = steps['pose']
+    xs = np.concatenate([poses[:, 0], [p['x'] for p in meta['parked']]])
+    ys = np.concatenate([poses[:, 1], [p['y'] for p in meta['parked']]])
+    # the view: the car's track, the goal and the props (a run that stood far from the goal still shows it)
+    vx = np.concatenate([poses[:, 0], [meta['goal'][0]], [p['x'] for p in meta.get('props', [])]])
+    vy = np.concatenate([poses[:, 1], [meta['goal'][1]], [p['y'] for p in meta.get('props', [])]])
+    cx, cy = (vx.min()+vx.max())/2, (vy.min()+vy.max())/2
+    half = max(np.ptp(vx), np.ptp(vy))/2+7.
+
+    fig = plt.figure(figsize=(9.6, 8.4), dpi=80)
+    ax = fig.add_axes([.04, .2, .6, .74])
+    side = fig.add_axes([.66, .2, .32, .74])
+    strip = fig.add_axes([.04, .06, .94, .07])
+    side.axis('off')
+    # timeline
+    for k, lab in enumerate(labels):
+        strip.add_patch(Rectangle((T[k], 0), .2, 1, color=COLOR[lab], lw=0))
+    strip.set_xlim(0, T[-1]+.2)
+    strip.set_ylim(0, 1)
+    strip.set_yticks([])
+    strip.set_xlabel('시간 (s)  —  색: 회피 의도 / 초록: 주차 주행' if full else
+                     '시간 (s)  —  파랑: 회피 주행 / 안전 필터 개입: 주황 회피 우선, 보라 단기 안전 후보, 빨강 정지 / 초록: 주차 주행')
+    cursor = strip.axvline(0, color='k', lw=2)
+
+    def draw(k):
+        ax.clear()
+        t = float(T[k])
+        q = at_frame(t)
+        pose = poses[k]
+        ax.set_xlim(cx-half, cx+half)
+        ax.set_ylim(cy+half, cy-half)            # CARLA y to the right of x: y down keeps left and right
+        ax.set_aspect('equal')
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for p in meta['parked']:
+            ax.add_patch(Polygon(box(p['x'], p['y'], p['yaw'], p['length'], p['width']), closed=True, fc='#D9D9D9', ec='#999999', lw=.8))
+        g = meta['goal']
+        ax.add_patch(Polygon(box(g[0], g[1], math.degrees(g[2]), 5.2, 2.6), closed=True, fill=False, ec='#2CA02C', lw=1.5, ls='--'))
+        for p in meta.get('props', []):
+            ax.add_patch(Polygon(box(p['x'], p['y'], p['yaw'], p['length'], p['width']), closed=True, fc='#8C564B', ec='k', lw=.8))
+        # perceived static BEV
+        if full:
+            bits = np.unpackbits(steps['static'][k])[:320*200].astype(bool)
+            wx, wy = to_world(pose, xe_cells[bits], ye_cells[bits])
+            ax.scatter(wx, wy, s=1.2, c='#1F77B4', alpha=.35, lw=0)
+        # true walkers, perceived people (ego frame x, y, vx, vy, confidence)
+        for w in q['walkers']:
+            ax.add_patch(plt.Circle((w[0], w[1]), .35, color='#D62728', zorder=5))
+        for w in steps['walkers'][k]:
+            if w[4] > .5:
+                px, py = to_world(pose, w[0], w[1])
+                vx, vy = to_world((0., 0., pose[2]), w[2], w[3])
+                ax.plot(px, py, 'x', color='#FF7F0E', ms=10, mew=2.5, zorder=6)
+                ax.arrow(px, py, vx, vy, color='#FF7F0E', width=.06, zorder=6)
+        # trail, forecast, car
+        ax.plot(poses[:k+1, 0], poses[:k+1, 1], color='#555555', lw=1)
+        if full:
+            f = steps['forecast'][k]
+            fw = np.array([to_world(pose, u, v) for u, v, _ in f])
+            ax.plot(fw[:, 0], fw[:, 1], ':', color='k', lw=1.2)
+        driver = labels[k]
+        ax.add_patch(Polygon(box(pose[0], pose[1], pose[2], 2*HALF_L, 2*HALF_W), closed=True,
+                             fc=COLOR[driver], ec='k', lw=1.2, alpha=.9, zorder=4))
+        nose = to_world(pose, HALF_L, 0.)
+        ax.plot([pose[0], nose[0]], [pose[1], nose[1]], 'k-', lw=2, zorder=5)
+        ax.set_title('%s  %s  (칸 %d)%s' % (meta['name'], meta.get('case'), meta['slot'], '\n'+a.note if a.note else ''), fontsize=11)
+        # side panel
+        side.clear()
+        side.axis('off')
+        intent, teacher = flow_at(t)
+        lines = [('t = %.1f s' % t, 14, 'k'),
+                 ('속도 %.1f km/h   %s' % (abs(q['speed'])*3.6, '후진' if q['reverse'] else '전진'), 11, 'k'),
+                 ('운전: %s' % ('회피 주행' if q['controller'] == 'flow' else '주차 주행'), 12, COLOR[driver]),
+                 ('', 6, 'k')]
+        if q['controller'] == 'flow' and not full:
+            act = q.get('flow_action') or [0., 0., 0.]
+            lines += [('안전 필터 선택: %s' % HOW.get(q.get('how'), '-'), 12, COLOR[driver]),
+                      ('명령: 조향 %+.2f  속도 %+.2f  %s' % (act[0], act[1], {1: '전진', -1: '후진'}.get(int(round(act[2])), '정지')), 10, 'k')]
+        if q['controller'] == 'flow' and full:
+            lines += [('회피 의도: %s' % KOREAN.get(intent or '', '-'), 12, COLOR.get(intent, 'k')),
+                      ('안전 필터 선택: %s' % HOW.get(q.get('how'), '-'), 10, 'k'),
+                      ('(전문가 라벨, 참고용: %s)' % (teacher or '-'), 9, '#777777')]
+        gate = q.get('gate') or {}
+        if gate.get('arbiter'):
+            lines += [('', 6, 'k'), ('충돌 위험 P(보행자) %.2f  P(장애물) %.2f' % tuple(gate['arbiter']), 10, 'k')]
+        lines += [('', 6, 'k'), ('범례', 10, 'k'), ('파란 점: 카메라로 인식한 장애물', 9, '#1F77B4'),
+                  ('주황 x·화살표: 인식한 보행자·속도', 9, '#FF7F0E'), ('빨간 원: 실제 보행자', 9, '#D62728'),
+                  ('갈색: 정적 장애물   회색: 주차 차량', 9, '#8C564B'), ('초록 점선: 목표 칸   검은 점선: 예상 경로', 9, '#2CA02C')]
+        y = .98
+        for text, size, color in lines:
+            side.text(0, y, text, fontsize=size, color=color, va='top', transform=side.transAxes)
+            y -= .022+size*.0042
+        cursor.set_xdata([t, t])
+        return []
+
+    idx = list(range(0, len(T), a.every))
+    anim = FuncAnimation(fig, draw, frames=idx, blit=False)
+    anim.save(a.out, writer=PillowWriter(fps=a.fps))
+    print('saved', a.out, len(idx), 'frames')
+
+
+if __name__ == '__main__':
+    main()

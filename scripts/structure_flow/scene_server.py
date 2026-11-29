@@ -26,6 +26,7 @@ usage: python structure_flow/scene_server.py OUT --port 6301
 Writes OUT/NAME/teacher.npz and OUT/NAME/scenario.json.
 """
 import argparse
+import base64
 import json
 import sys
 import time
@@ -40,8 +41,10 @@ from dataclasses import replace
 from multiprocessing.connection import Client
 from structure_flow.detour import DetourConfig, DetourTeacher, structure
 from structure_flow.detour_route import Clearance, RouteConfig, RouteTask, detour_route, hybrid_astar, time_detour
-from structure_flow.detour_drive import APPROACH, CELL, REPLAN, SAFE_GAP, PERSON_RADIUS, Episode, WorldGrid
+from structure_flow.detour_drive import APPROACH, CELL, REPLAN, SAFE_GAP, PERSON_RADIUS, Episode, WorldGrid, local_mask
 from structure_flow.labels import is_stop, rear_axle
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import perceived_map
 from sync_flow.windows import to_world
 
 BOUND = (264., 304., -241., -178.)      # x_min, x_max, y_min, y_max of the DDP evaluator
@@ -51,6 +54,12 @@ PROP_COUNTS = ((0, .2), (1, .5), (2, .3))
 FLOW_PASS_WIDTH, FLOW_PASS_ALONG = 3.1, 4.     # m free beside a Flow scene's prop (2.2 m body + clearances), along
 FLOW_PROP_OFF_CENTRE = .5     # the Flow scenes' props: this far off the aisle centre line, all on one side
 FLOW_PROP_CLEAR = 5.       # m before the slot: no prop nearer in the Flow scenes (the planner's half-circle)
+# the obstacle benchmark (bench_scenes.py): the prop's centre this far off the car's line (m, from .. to) - its edge
+# inside the car's width, the car has to steer round it - and this much free beside it on the other side (the body
+# 1.85 m, 0.35 m either side)
+BENCH_PROP = (.8, 1.3, 2.7)
+# the collection's props on the car's line (half of its prop scenes, FLOW_TRAIN_WIDE): nearer the middle
+TRAIN_PROP = (.3, .8, 2.7)
 NO_WALKER = .35
 GOAL_MOUTH = 3.5        # m along the aisle from the goal slot's centre line kept free of props
 MIN_STRUCTURE = .05     # as plan_server: the runner-up structure can be one with no training data
@@ -112,7 +121,7 @@ def lot_route(world, vehicles, start, goal, static=None):
     return RouteTask(centre, g*v, g < 0, np.asarray(goal, float)), info
 
 
-def place_props(task, world, vehicles, count, rng, approach_only=False):
+def place_props(task, world, vehicles, count, rng, approach_only=False, bench=None):
     """`count` props of PROPS on the route where it runs in the aisle, at least 3 m apart along it, clear of
     the start, the mouth of the goal slot and the parked cars: (static mask, list of prop dicts) or None.
     approach_only (the Flow scenes): only between the start and the slot, FLOW_PROP_CLEAR or more before the slot -
@@ -128,11 +137,13 @@ def place_props(task, world, vehicles, count, rng, approach_only=False):
         if any(abs(s-p['s']) < 3. for p in props):
             continue
         i = min(int(np.searchsorted(arc, s)), len(arc)-1)
-        if abs(centre[i, 0]-AISLE_X) > AISLE_HALF or np.linalg.norm(centre[i, :2]-centre[0, :2]) < 3.5:
+        # (the benchmark places its prop on the car's straight line, below: the reference route may leave the aisle
+        # through empty spots, where no place on it is found)
+        if bench is None and (abs(centre[i, 0]-AISLE_X) > AISLE_HALF or np.linalg.norm(centre[i, :2]-centre[0, :2]) < 3.5):
             continue
-        if abs(centre[i, 1]-task.target[1]) < GOAL_MOUTH:      # in front of the goal slot it bars the way in
+        if bench is None and abs(centre[i, 1]-task.target[1]) < GOAL_MOUTH:      # in front of the goal slot it bars the way in
             continue
-        if approach_only and ((centre[i, 1]-task.target[1])*(centre[0, 1]-task.target[1]) <= 0
+        if approach_only and bench is None and ((centre[i, 1]-task.target[1])*(centre[0, 1]-task.target[1]) <= 0
                               or abs(centre[i, 1]-task.target[1]) < FLOW_PROP_CLEAR):
             continue
         heading = centre[i, 2]
@@ -140,10 +151,26 @@ def place_props(task, world, vehicles, count, rng, approach_only=False):
         # the Flow scenes: towards one side of the aisle, so that the car can pass on the other with room
         offset = rng.choice((-1., 1.))*rng.uniform(.6, 1.) if approach_only else rng.uniform(-.8, .8)
         x, y = centre[i, :2]+normal*offset
+        if bench is not None:       # the obstacle benchmark: on the car's line (x of its start), see BENCH_PROP
+            # ... all on one side of it (props on both sides are a slalom the car cannot drive in the room)
+            sign = rng.choice((-1., 1.)) if not props else (1. if props[0]['x'] > bench[0] else -1.)
+            offset = sign*rng.uniform(bench[1], bench[2])
+            # along the car's line from its start to the slot: 3.5 m or more from the start, FLOW_PROP_CLEAR before the slot
+            # (the collection, bench[4]: further from the start - a 0.9 m cone on the line 3.7 m ahead of a start left
+            # the teacher backing and setting off for 90 s)
+            least = bench[4] if len(bench) > 4 else 3.5
+            run = abs(task.target[1]-centre[0, 1])
+            if run < least+FLOW_PROP_CLEAR+.1:
+                return None
+            s = rng.uniform(least, run-FLOW_PROP_CLEAR)
+            if any(abs(s-p['s']) < 3. for p in props):
+                continue
+            x, y = bench[0]+offset, centre[0, 1]+np.sign(task.target[1]-centre[0, 1])*s
         # the Flow scenes, measured on the aisle (the route bends): every prop 0.5 m or more off the centre line and
         # all on one side of it - the other side open all the way (props on both sides are a slalom the car cannot
         # drive in the room)
-        if approach_only and (abs(x-AISLE_X) < FLOW_PROP_OFF_CENTRE or any((x-AISLE_X)*(p['x']-AISLE_X) < 0 for p in props)):
+        if approach_only and bench is None and (abs(x-AISLE_X) < FLOW_PROP_OFF_CENTRE
+                                                or any((x-AISLE_X)*(p['x']-AISLE_X) < 0 for p in props)):
             continue
         prop = PROPS[rng.integers(len(PROPS))]
         yaw = rng.uniform(-np.pi, np.pi)
@@ -153,8 +180,10 @@ def place_props(task, world, vehicles, count, rng, approach_only=False):
             # the Flow scenes: FLOW_PASS_WIDTH free on the open side of the prop, FLOW_PASS_ALONG before and after it
             # (the nose of a long parked car across the aisle can leave less than the body's width beside the prop)
             side = 1. if x < AISLE_X else -1.
+            if bench is not None:
+                side = -1. if offset > 0 else 1.        # the side away from the prop, of the car's line
             edge = x+side*.5*float(np.hypot(prop['length'], prop['width']))
-            across = edge+side*np.arange(.1, FLOW_PASS_WIDTH+1e-6, .1)
+            across = edge+side*np.arange(.1, (FLOW_PASS_WIDTH if bench is None else bench[3])+1e-6, .1)
             along = y+np.arange(-FLOW_PASS_ALONG, FLOW_PASS_ALONG+1e-6, .5)
             passage = np.stack(np.meshgrid(across, along, indexing='ij'), -1).reshape(-1, 2)
             if world.lookup(vehicles, passage).any() or not inside(passage).all():
@@ -226,7 +255,7 @@ def place_walker(kind, route, world, vehicles, static, rng):
     return None
 
 
-def scenario(parked, start, goal, seed, plain=False, prop_count=None):
+def scenario(parked, start, goal, seed, plain=False, prop_count=None, bench=False):
     """Episode, scenario dict for the client, or None, reason. plain: no walker of the teacher's (the client
     brings its own walkers, the dynamic-Flow training scenes, which the teacher does not see); the props as usual."""
     rng = np.random.default_rng(seed)
@@ -260,7 +289,8 @@ def scenario(parked, start, goal, seed, plain=False, prop_count=None):
     found_all = None
     for c, k in plans:
         for attempt in range(4):
-            placed = place_props(task, world, vehicles, c, rng, approach_only=plain)
+            placed = place_props(task, world, vehicles, c, rng, approach_only=plain,
+                                 bench=(float(start[0]),)+(TRAIN_PROP+(5.,) if bench == 2 else BENCH_PROP) if bench else None)
             if placed is None:
                 fails.append(f'{c}:props')
                 break
@@ -348,7 +378,7 @@ def body_hits(episode, path, first_phase=True):
     return bool(episode.world.lookup(episode.vehicles | episode.static, np.stack((px, py), -1)).any())
 
 
-def model_choice(teacher, checker, base, reply, speed, episode):
+def model_choice(teacher, checker, base, reply, speed, episode, correct=True):
     """The planner's own output where the true scene lets it pass: per likely structure, the medoid (by end
     point) of its samples that clear the props, poles and walkers (and preferably the parked cars); if none
     does, the medoid re-optimised by the detour teacher (its spline coefficients, ending where the model's
@@ -373,13 +403,19 @@ def model_choice(teacher, checker, base, reply, speed, episode):
         numpy_path = {k: v.cpu().numpy() for k, v in path.items() if k in ('x', 'y', 'yaw', 'gear', 'speed')}
         sample = [{k: v[i] for k, v in numpy_path.items()} for i in range(len(group))]
         aimed = [i for i in range(len(group)) if not wrong_rest(episode, sample[i])]
+        why = dict(h=int(h), p=round(float(probabilities[h]), 2), n=len(group), off=len(group)-len(aimed))
+        episode.why = getattr(episode, 'why', [])+[why]
         if not aimed:
             continue            # every sample parks off the goal: no correction of its spline helps, the route does
         good = [i for i in aimed if checks[i]['clear'] and not body_hits(episode, sample[i])]
+        why.update(good=len(good), static=sum(bool(checks[i]['static_hit']) for i in aimed), curved=sum(checks[i]['max_curvature'] >= .5 for i in aimed),
+                   body=sum(body_hits(episode, sample[i]) for i in aimed))
         pool = good or aimed
         medoid = pool[int(np.linalg.norm(ends[pool][:, None]-ends[pool][None], axis=-1).sum(1).argmin())]
         if good:
             return dict(latent=group[medoid], h=int(h), start_speed=start_speed, clear=True, source='model')
+        if not correct:
+            continue
         r = teacher.solve([dict(base, latent=group[medoid], h=int(h), start_speed=start_speed)])[0]
         with torch.no_grad():
             p = teacher.decoder(torch.tensor(r['latent'][None], device=teacher.device), np.array([h]),
@@ -390,10 +426,79 @@ def model_choice(teacher, checker, base, reply, speed, episode):
     return None
 
 
-def plan(teacher, episode, rear, speed, t, movers=None, model=None):
+def flow_plan(teacher, checker, episode, rear, speed, t, reply, vehicles):
+    """The parking plan of a run: the parking model's own output or none. Of its samples, per likely structure, the
+    medoid of those that come to rest in the goal slot and stay off the parked cars the cameras have shown (vehicles,
+    perceived_map.py). No optimiser and no search: without such a sample the reply says `lost`, and the supervisor gives
+    the car to the avoidance Flow, which brings it back to where the reverse parking starts."""
+    episode.state, episode.speed, episode.t, episode.vehicles = np.asarray(rear, float), float(speed), float(t), vehicles
+    episode.static = np.zeros_like(episode.vehicles)
+    goal = episode.rear[-1]
+    gx, gy, gyaw = episode.route.pose[-1]           # the goal slot (the task)
+    centre = episode.centre()
+    near = np.linalg.norm(episode.state[:2]-goal[:2]) < .3 and abs(np.angle(np.exp(1j*(episode.state[2]-goal[2])))) < .09
+    last, episode.last_pose = getattr(episode, 'last_pose', None), episode.state.copy()
+    standing = abs(speed) < .05 and last is not None and np.linalg.norm(last[:2]-episode.state[:2]) < .05
+    c, s = np.cos(gyaw), np.sin(gyaw)
+    dx, dy = centre[0]-gx, centre[1]-gy
+    inside = abs(c*dx+s*dy) <= 1. and abs(-s*dx+c*dy) <= .6 and abs(np.angle(np.exp(1j*(centre[2]-gyaw)))) <= np.radians(10.)
+    near = bool(near or standing and inside)
+    local = local_mask(episode.world, vehicles, centre)
+    base = dict(vehicles=local, static=np.zeros_like(local), movers=np.zeros((0, 5), np.float32),
+                reference=np.zeros((1, 3), np.float32), track=np.ones(1, bool), goal=np.ones(1, bool))
+    episode.why = []
+    choice = None if near else model_choice(teacher, checker, base, reply, speed, episode, correct=False)
+    if choice is not None and choice['source'] == 'model_stop' and not inside:
+        choice = None               # the model believes it is parked, the car is outside the goal box
+    episode.lost = 0 if near or choice is not None else getattr(episode, 'lost', 0)+1
+    h = int(np.argmax(reply['probabilities'])) if choice is None else choice['h']
+    latent = np.asarray(reply['latents'][0], np.float32) if choice is None else choice['latent']
+    start_speed = abs(speed) if choice is None else choice['start_speed']
+    with torch.no_grad():
+        p = teacher.decoder(torch.tensor(latent[None], dtype=torch.float32, device=teacher.device), np.array([h]),
+                            torch.tensor([float(start_speed)], dtype=torch.float32, device=teacher.device), teacher.detour.min_speed)
+    p = {k: v[0].cpu().numpy() for k, v in p.items() if k != 'coefficients'}
+    phase = np.r_[0, np.cumsum(np.diff(p['gear']) != 0)]
+    rows = np.stack((p['x'], p['y'], p['yaw'], np.abs(p['speed'])*np.sign(p['gear']), phase), -1)
+    source = 'near' if near else 'lost' if choice is None else choice['source']
+    record = dict(t=float(t), rear=episode.state.copy(), source=source, speed=float(speed), h=h, latent=latent,
+                  start_speed=float(start_speed), near=near, rows=rows.astype(np.float32), why=json.dumps(episode.why))
+    if choice is None and not near:
+        record['map'] = np.packbits(vehicles)
+    else:
+        record['map'] = np.zeros(perceived_map.SHAPE[0]*perceived_map.SHAPE[1]//8, np.uint8)
+    return dict(rows=rows.tolist(), done=near, lost=bool(choice is None and not near), tries=int(episode.lost), hold=False, source=source), record
+
+
+def perceived(episode, vehicles):
+    """The parking plan's world is what the cameras have shown (perceived_map.py), not the simulator's boxes: the
+    scene this server set up is forgotten at the first plan, the route into the slot searched anew on the map."""
+    episode.vehicles = vehicles
+    if getattr(episode, 'own_route', False):
+        return
+    episode.own_route = True
+    goal = np.asarray(episode.route.pose[-1], float)
+    task, info = None, None
+    for world in (vehicles, np.zeros_like(vehicles)):       # nothing found: as if the lot were empty
+        task, info = lot_route(episode.world, world, episode.centre(), goal)
+        if task is not None:
+            break
+    if task is None:
+        raise RuntimeError('no route into the slot')
+    episode.route, episode.rear = task, rear_axle(task.pose)
+    episode.gear = np.where(task.reverse, -1, 1)
+    episode.k = 0
+    episode.static = np.zeros_like(episode.static)
+    episode.movers = np.zeros((0, 5), np.float32)
+    episode.mover_start = episode.mover_stop = np.zeros(0)
+
+
+def plan(teacher, episode, rear, speed, t, movers=None, model=None, vehicles=None):
     """One re-optimisation from the real state: reply dict and the label record.
     movers [M, 4]: the walkers' present position and velocity from CARLA, which the prediction starts from."""
     episode.state, episode.speed, episode.t = np.asarray(rear, float), float(speed), float(t)
+    if vehicles is not None:
+        perceived(episode, vehicles)
     if movers is not None and len(episode.movers):
         episode.movers = np.c_[np.asarray(movers, float), episode.movers[:, 4]].astype(np.float32)
         episode.mover_start = np.full(len(movers), float(t))
@@ -460,6 +565,16 @@ def plan(teacher, episode, rear, speed, t, movers=None, model=None):
 
 
 def save(out, name, setup, records, result):
+    if records and 'near' in records[0] and 'go' not in records[0]:     # flow_plan's records
+        folder = Path(out)/name
+        folder.mkdir(parents=True, exist_ok=True)
+        keys = [k for k in records[0] if k not in ('seconds', 'model_seconds')]
+        np.savez_compressed(folder/'plans.npz', **{k: np.array([r[k] for r in records]) for k in keys})
+        return
+    save_teacher(out, name, setup, records, result)
+
+
+def save_teacher(out, name, setup, records, result):
     folder = out/name
     folder.mkdir(parents=True, exist_ok=True)
     h = np.array([r['h'] for r in records])
@@ -489,7 +604,8 @@ def serve(args):
                     if message['type'] == 'episode':
                         name = message['name']
                         episode, setup = scenario(message['parked'], message['start'], message['goal'], message['seed'],
-                                                  plain=bool(message.get('plain')), prop_count=message.get('prop_count'))
+                                                  plain=bool(message.get('plain')), prop_count=message.get('prop_count'),
+                                                  bench=int(message.get('bench') or 0))       # 1 the benchmark, 2 the collection
                         if episode is None:
                             print(name, 'skip', setup, flush=True)
                             link.send_bytes(json.dumps(dict(ok=False, reason=setup)).encode())
@@ -507,11 +623,21 @@ def serve(args):
                                 model_link.send_bytes(json.dumps(message['model_state']).encode())
                                 model_link.send_bytes(images)
                                 model = (checker, json.loads(model_link.recv_bytes().decode()))
-                        reply, record = plan(teacher, episode, message['rear'], message['speed'], message['t'], message.get('movers'),
-                                             model)
+                        kept = (getattr(episode, 'lost', 0), getattr(episode, 'last_pose', None))
+                        if message.get('map') and model is not None:
+                            reply, record = flow_plan(teacher, checker, episode, message['rear'], message['speed'], message['t'], model[1],
+                                                      perceived_map.unpack(base64.b64decode(message['map'])))
+                        else:
+                            reply, record = plan(teacher, episode, message['rear'], message['speed'], message['t'], message.get('movers'),
+                                             model, perceived_map.unpack(base64.b64decode(message['map'])) if message.get('map') else None)
                         if model is not None:
                             record['model_seconds'] = model[1]['seconds']
-                        record['seconds'] = time.perf_counter()-began
+                        # a shadow ask (FLOW_SHADOW: the Flow has the car; the answer is kept as a label and not driven): the
+                        # count of plans without a way in and the standing test stay as the real asks left them
+                        record['flowing'] = bool(message.get('shadow'))
+                        if message.get('shadow'):
+                            episode.lost, episode.last_pose = kept
+                        record['seconds'] = reply['seconds'] = time.perf_counter()-began
                         records.append(record)
                         link.send_bytes(json.dumps(reply).encode())
                     elif message['type'] == 'end':

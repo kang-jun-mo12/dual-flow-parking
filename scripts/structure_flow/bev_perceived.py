@@ -239,7 +239,7 @@ class Perception:
                 for p in R.PAST]
 
         def tensor(a):
-            return torch.from_numpy(np.ascontiguousarray(a)).to(device=self.device, dtype=torch.float32)[None]
+            return torch.from_numpy(np.ascontiguousarray(a)).to(self.device).float()[None]
         batch = dict(evidence=tensor(evidence), velocity=tensor(np.asarray(velocity, np.float32)),
                      past=tensor(np.stack([e for e, _ in past])), pose=tensor(pose),
                      past_pose=tensor(np.stack([p for _, p in past])))

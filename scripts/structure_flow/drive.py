@@ -29,6 +29,7 @@ later from meta.json and frames.json. Failed episodes keep only meta.json. The t
 usage: CARLA_EGG=... BENCH_DIR=... python37 drive.py OUT --port 2000 --server-port 6301 --worker 0 --workers 3 --count 2
 """
 import argparse
+import base64
 import json
 import math
 import os
@@ -45,11 +46,24 @@ import benchmark
 from benchmark import carla, np, Tracker, WEATHERS, MOUNTS, CAMERAS, SPOTS, SPOT_Z, EGO_X, EGO_Z, REAR_OFFSET
 from social_force import SFM_CONFIG, WalkingGrid, acceleration_terms, integrate_velocity, update_detour
 import scenes
+import bench_scenes
 import supervisor
 
 FPS = 30
 REPLAN_TICKS = 48           # 1.6 s
+RETRY_TICKS = 6             # ticks after a plan without a way into the slot until the next
+# collection (version 2 arbiter): FLOW_SHADOW=1 - the parking model is asked while the Flow drives too, every SHADOW_TICKS, the
+# answer kept in plans.npz (flowing) and not driven: is it ready to take the car from there. FLOW_FORCE_REFUSE=p - a
+# plan taken at the hand-over at the start point is treated, with probability p and once an episode, as none: the rows
+# of the Flow's way out of a refusal.
+SHADOW, SHADOW_TICKS = os.environ.get('FLOW_SHADOW', '') == '1', 12
+FORCE_REFUSE = float(os.environ.get('FLOW_FORCE_REFUSE', '0'))
+# collection: the episode ends (`handed`) this many s after the last hand-over to the parking model once every
+# pedestrian has left the scene - the reverse parking in an empty scene is no data for the avoidance Flow
+COLLECT_CUT = float(os.environ.get('FLOW_COLLECT_CUT', '0'))
+PLAN_TICKS, PLAN_TICKS_MAX = 6, 60       # ticks until a plan arrives (0.2 s: it takes 0.15)
 WARMUP_TICKS = 30
+EPISODE_LIMIT = 90.         # s, every episode the same
 SETTLE_TICKS = 30           # standing in the slot after the teacher's done
 STUCK_SECONDS = 20.
 SLOTS = list(range(16, 48))     # rows 2 (x 290.9) and 3 (x 280.0); the benchmark uses the even ones
@@ -57,6 +71,8 @@ STARTS = range(6)
 POLES = ((276.3, -234.3), (294.8, -186.4), (294.7, -210.7), (294.7, -234.3), (276.2, -210.7), (276.3, -186.4))  # scene_server.POLES
 DEPTH = {c: c.replace('camera', 'depth') for c in CAMERAS}     # camera_front -> depth_front, as CAA names them
 CAMERA_OF = {d: c for c, d in DEPTH.items()}
+TOP_SIZE, TOP_HEIGHT = (500, 800), 20.         # the top camera: 20 m wide, 32 m long on the ground
+TOP_FOV = 2*math.degrees(math.atan(10./TOP_HEIGHT))
 
 
 def schedule(n, slots):
@@ -106,6 +122,19 @@ def start_pose(slot, start_index, rng):
     return EGO_X+rng.uniform(-.4, .4), y, yaw
 
 
+GRID = [(v, u, h) for v in (4.8, 5.2, 5.5, 5.7, 5.9, 6.2, 6.6, 7.2) for u, h in ((0., 0.), (.25, 0.), (-.25, 0.), (0., 4.), (0., -4.))]
+GRID += [(v, u, h) for v in (5.2, 5.7, 6.2) for u, h in ((.4, 0.), (-.4, 0.), (0., 8.), (0., -8.))]
+
+
+def stage_start(slot, n):
+    """--walkers stagegrid, episode n: standing GRID[n] = (m past the slot, m off the aisle line towards the slot, deg)."""
+    v, u, h = GRID[n % len(GRID)]
+    gx, gy, gyaw = goal_pose(slot)
+    way = 1. if (n//len(GRID)+n) % 2 else -1.
+    side = math.cos(gyaw)
+    return gx+side*(5.45-u), gy+way*v, 90.*way+h
+
+
 def goal_pose(slot):
     x, y = SPOTS[slot]
     return x, y, math.pi if slot < 32 else 0.     # the car stands in the slot facing the aisle
@@ -117,6 +146,8 @@ class Collector:
         self.client = carla.Client('127.0.0.1', args.port)
         self.client.set_timeout(120.)
         world = self.client.get_world()
+        if args.fresh:          # a server whose map holds actors nobody destroys any more: the map anew
+            world = self.client.load_world('Town04_Opt')
         if 'Town04_Opt' not in world.get_map().name:
             world = self.client.load_world('Town04_Opt')
         for pattern in ('sensor.*', 'vehicle.*', 'walker.*', 'static.prop.*', 'controller.*'):
@@ -133,11 +164,23 @@ class Collector:
                                                   sun_azimuth_angle=azimuth, sun_altitude_angle=altitude, fog_density=fog,
                                                   wetness=wet))
         self.world, self.library = world, world.get_blueprint_library()
-        self.ego = world.spawn_actor(self.library.find('vehicle.tesla.model3'),
-                                     carla.Transform(carla.Location(x=EGO_X, y=-243.73, z=EGO_Z), carla.Rotation(yaw=90.)))
+        self.ego = None
+        for attempt in range(8):    # the actors of a killed client go some ticks after their destruction
+            self.ego = world.try_spawn_actor(self.library.find('vehicle.tesla.model3'), carla.Transform(
+                carla.Location(x=EGO_X, y=-243.73+4.*attempt, z=EGO_Z+.5*attempt), carla.Rotation(yaw=90.)))
+            if self.ego is not None:
+                break
+            for actor in world.get_actors().filter('vehicle.*'):
+                actor.destroy()
+            for _ in range(20):
+                world.tick(120.)
+        if self.ego is None:
+            raise RuntimeError('no room for the ego vehicle')
         self.queues, self.sensors = {}, []
         # the CAA / DDP data layout: camera_* RGB, depth_* CARLA depth (same mounts), imu and gnss for measurements
         self.image_names = list(CAMERAS)+([DEPTH[c] for c in CAMERAS] if args.depth else [])
+        if os.environ.get('TOP_VIEW'):      # video only: a camera looking straight down over the BEV's 32 x 20 m
+            self.image_names.append('camera_top')
         for name in self.image_names+['imu', 'gnss']:
             if name in ('imu', 'gnss'):
                 bp, transform = self.library.find('sensor.other.'+name), carla.Transform()
@@ -146,8 +189,14 @@ class Collector:
                 bp.set_attribute('image_size_x', '400')
                 bp.set_attribute('image_size_y', '300')
                 bp.set_attribute('fov', '100')
-                x, y, z, yaw = MOUNTS[CAMERA_OF.get(name, name)]
-                transform = carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=yaw))
+                if name == 'camera_top':
+                    bp.set_attribute('image_size_x', str(TOP_SIZE[0]))
+                    bp.set_attribute('image_size_y', str(TOP_SIZE[1]))
+                    bp.set_attribute('fov', str(TOP_FOV))
+                    transform = carla.Transform(carla.Location(z=TOP_HEIGHT), carla.Rotation(pitch=-90.))
+                else:
+                    x, y, z, yaw = MOUNTS[CAMERA_OF.get(name, name)]
+                    transform = carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=yaw))
             sensor = world.spawn_actor(bp, transform, attach_to=self.ego)
             self.queues[name] = queue.Queue()
             sensor.listen(self.queues[name].put)
@@ -215,9 +264,20 @@ class Collector:
         flip, case = 0, None
         if args.walkers == 'cases':     # start_index: 0 from the lot's middle, 1 from its end (flip)
             slot, flip, case, seed = case_schedule(n, args.slots, attempt, args.out)
+            seed += args.seed_base      # another scene in the same cell: layout, props, walkers
             start_index = flip
             if not scenes.case_fits(slot, flip, case):
                 return None         # a cell of the folder's schedule that a later rule dropped: passed over
+        elif args.walkers == 'parkingscenes':    # the DDP benchmark: 16 slots x 6 starts, parked cars of seed 66 + slot
+            number, start_index = (n//6) % len(benchmark.GOAL_INDICES), n % 6
+            slot, seed = benchmark.GOAL_INDICES[number], 66+number
+        elif args.walkers == 'ddpobs':      # the obstacle benchmark on the DDP frame (bench_scenes.py): the DDP evaluator's
+            # slot, start and parked cars; the obstacle case and its seed from the benchmark's table (a skip: the next seed)
+            number, start_index, case, bench_seed = bench_scenes.case(n)
+            bench_seed += 1000*attempt
+            slot, seed = benchmark.GOAL_INDICES[number], 66+number
+        elif args.walkers == 'stagegrid':
+            slot, start_index, seed = args.slots[(7*n+3) % len(args.slots)], 0, 300000+n
         else:
             slot, start_index, seed = schedule(n, args.slots)
         name = 'ep{:05d}_s{}_{}'.format(n, slot, start_index)+('_a{}'.format(attempt) if attempt else '')
@@ -231,7 +291,10 @@ class Collector:
         scene = args.walkers if args.walkers != 'training' else random.Random(seed+7).choice(('ped_crossing', 'ped_front_clear'))
         keep_free = [i for i, spot in enumerate(SPOTS) if spot[1] == SPOTS[slot][1]] if scene == 'ped_crossing' else []
         # 'cases': the fixed Flow collection cases in turn (scenes.FLOW_CASES), the slot from the schedule
-        hard = (scenes.NonYieldingWalkers(slot, seed, behind_demo=scene == 'behind_demo', case=case, flip=flip)
+        ddp_start = (EGO_X, SPOTS[slot][1]-8+3.2*start_index, 90. if start_index < 3 else -90.)
+        hard = (bench_scenes.make(slot, start_index, case, bench_seed, ddp_start) if scene == 'ddpobs' else
+                scenes.ParkingScenesWalker(ddp_start, 500000+n) if scene == 'parkingscenes' else
+                scenes.NonYieldingWalkers(slot, seed, behind_demo=scene == 'behind_demo', case=case, flip=flip)
                 if scene in ('nonyield', 'behind_demo', 'cases') else
                 scenes.HardcoreWalkers(slot, seed, head_on=scene == 'head_on') if scene in ('hardcore', 'head_on') else None)
         if hard:
@@ -242,6 +305,8 @@ class Collector:
             corridor = np.array(hard.corridor_points(), float).reshape(-1, 2)
             keep_free = [i for i, (x, y) in enumerate(SPOTS)
                          if (np.all(np.abs(corridor-(x, y)) <= (2.7, 1.4), axis=1)).any()]
+        if scene == 'stagegrid':        # how far from where the reverse parking starts the parking model still parks
+            sx, sy, syaw = stage_start(slot, n)
         start = carla.Transform(carla.Location(x=sx, y=sy, z=EGO_Z), carla.Rotation(yaw=syaw))
         self.ego.set_transform(start)
         self.ego.apply_control(carla.VehicleControl(brake=1.))
@@ -256,13 +321,19 @@ class Collector:
                         timing=dict(setup=time.time()-began))
             self.finish(folder, meta, actors, None)
             return meta
-        setup = self.ask(dict(type='episode', name=name, seed=seed, start=[sx, sy, math.radians(syaw)], goal=list(goal),
+        setup = self.ask(dict(type='episode', name=name, seed=bench_seed if scene == 'ddpobs' else seed,
+                              bench=1 if scene == 'ddpobs' else 2 if (scenes.TRAIN_WIDE and scene == 'cases' and seed % 2 == 0
+                                                                       and case is not None and scenes.FLOW_CASES[case][1] == 1) else 0,
+                              start=[sx, sy, math.radians(syaw)], goal=list(goal),
                               parked=[[p['x'], p['y'], math.radians(p['yaw']), p['length'], p['width']] for p in parked],
                               plain=scene != 'teacher',
-                              prop_count=None if case is None else scenes.FLOW_CASES[case][1]))
+                              prop_count=hard.prop_count if scene == 'ddpobs' else 0 if scene in ('parkingscenes', 'stagegrid')
+                              else None if case is None else scenes.FLOW_CASES[case][1]))
         meta = dict(name=name, n=n, slot=slot, start_index=start_index, flip=flip, seed=seed, start=[sx, sy, syaw], goal=list(goal),
                     weather=args.weather, benchmark_slot=slot in benchmark.GOAL_INDICES, parked=parked,
                     port=args.port, renderer=args.renderer, walker_scene=scene, flow=bool(self.flow), case=case)
+        if scene == 'ddpobs':
+            meta.update(bench_seed=bench_seed, attempt=attempt)
         timing = dict(setup=time.time()-began)
         if not setup['ok']:
             meta.update(result=dict(outcome='skipped', reason=setup['reason']), timing=timing)
@@ -298,6 +369,8 @@ class Collector:
             if hard:
                 missing = hard.spawn(spawn, self.walker_bps, rng)
                 found = None if missing else hard.walkers
+            elif scene == 'stagegrid':
+                found = []
             elif scene == 'ped_crossing':
                 found = scenes.crossing_walkers(self.world, self.walker_bps, rng, goal, walk_grid, self.walk_cfg, spawn)
             else:
@@ -339,11 +412,16 @@ class Collector:
             flow.begin(goal, [[p['x'], p['y'], math.radians(p['yaw']), p['length'], p['width']] for p in parked] +
                        prop_rows + [[x, y, 0., .4, .4] for x, y in POLES], prop_rows if scene != 'teacher' else ())
         flowing, replan_now, track_steer, flow_ticks = False, False, 0., 0
+        handed, forced, shadows = False, False, 0       # the next plan is the hand-over's; a refusal was pretended
+        offer_source = None         # FLOW_HANDOVER=plan: the source of the plan the parking model offered last
+        handed_at = None            # FLOW_COLLECT_CUT: when the parking model got the car last
+        retry_at = None
+        coming, plan_seconds = None, []         # (tick it arrives, the plan, the rear axle it starts from)
         del self.collisions[:]
         frames, futures, plans, sources = [], [], 0, []
         step, done_at, outcome = -WARMUP_TICKS, None, None
         teacher_seconds = tick_seconds = perceive_seconds = 0.
-        limit = setup['limit']
+        limit = EPISODE_LIMIT
         moved_at, moved_from = 0., None      # abort an episode where the car has not moved 1 m in STUCK_SECONDS
         timing['spawn'] = time.time()-began-timing['setup']
         while True:
@@ -378,17 +456,29 @@ class Collector:
                 perceive_seconds += flow.perceive(t, transform, np.stack(
                     [np.frombuffer(images[cam].raw_data, np.uint8).reshape(300, 400, 4)[:, :, 2::-1] for cam in CAMERAS]),
                     tracker, speed, applied)
+            if flow and step == 0 and not supervisor.SWITCH_ARBITER and not flow.competent(transform):
+                flow.restage = True       # a start the parking model was not made for: the Flow lines the car up first
             if flow and done_at is None and step % supervisor.DECISION_TICKS == 0:
                 # the Flow runtime's hand-over: the gate on the teacher's plan; the Flow drives while it holds,
                 # the teacher plans again from where the car is once it lets go
                 was = flowing
                 flowing = flow.update(t, transform, speed, applied, walkers, tracker, track_steer,
-                                      futures=hard.futures(transform) if isinstance(hard, scenes.NonYieldingWalkers) else None)
+                                      futures=hard.futures(transform) if isinstance(hard, (scenes.NonYieldingWalkers, scenes.ParkingScenesWalker)) else None)
+                if flowing:
+                    handed_at = None
                 if was and not flowing:
-                    replan_now = True
+                    replan_now, handed = True, True
+                    handed_at = t
+                    if supervisor.HANDOVER_PLAN and tracker.path is not None:
+                        replan_now = False      # the plan offered is driven (the next replan in its turn)
+                        sources.append(offer_source)
+                        plans += 1
                     flow_speed = benchmark.SpeedControl()
-            if done_at is None and not flowing and (step % REPLAN_TICKS == 0 or replan_now):
-                replan_now = False
+            if retry_at is not None and step >= retry_at and step % 3 == 0:
+                replan_now, retry_at = True, None
+            shadow = bool((SHADOW or supervisor.HANDOVER_PLAN) and flow and flowing and done_at is None and step % SHADOW_TICKS == 0)
+            if done_at is None and ((not flowing and (step % REPLAN_TICKS == 0 or replan_now)) or shadow):
+                replan_now = replan_now and shadow
                 t1 = time.time()
                 # the cameras and what the planner reads (the benchmark's state: goal in the vehicle frame from the
                 # true pose, signed speed, applied steer and gear); the teacher plans from the model's output
@@ -398,18 +488,60 @@ class Collector:
                                    speed=speed, steer=applied.steer, reverse=bool(applied.reverse))
                 cameras = np.stack([np.frombuffer(images[cam].raw_data, np.uint8).reshape(300, 400, 4)[:, :, 2::-1]
                                     for cam in CAMERAS])
-                reply = self.ask(dict(type='state', rear=rear, speed=speed, t=t, movers=walker_now, images=True,
-                                      model_state=model_state), np.ascontiguousarray(cameras).tobytes())
-                sources.append(reply.get('source'))
+                message = dict(type='state', rear=rear, speed=speed, t=t, images=True, model_state=model_state, shadow=shadow)
+                if flow and flow.map is not None and not args.truth_plan:
+                    message['map'] = base64.b64encode(flow.map).decode()       # the parked cars as the cameras have shown them
+                elif scene == 'teacher':
+                    message['movers'] = walker_now
+                reply = self.ask(message, np.ascontiguousarray(cameras).tobytes())
                 teacher_seconds += time.time()-t1
-                plans += 1
+                if shadow:
+                    shadows += 1
+                    if supervisor.HANDOVER_PLAN:
+                        offered = not (reply['done'] or reply['hold'] or reply.get('lost'))
+                        flow.note_offer(t, offered, transform, speed)
+                        # the plan offered is the tracker's from now: the arbiter judges its way, and it is the one
+                        # driven once the parking model gets the car
+                        if offered:
+                            tracker.set_path(np.array(rear), reply['rows'])
+                            offer_source = reply.get('source')
+                        else:
+                            tracker.clear()
+                else:
+                    sources.append(reply.get('source'))
+                    plan_seconds.append(time.time()-t1)
+                    plans += 1
+                    delay = 0 if not (flow and flow.late) else min(PLAN_TICKS_MAX, max(PLAN_TICKS, int(math.ceil(plan_seconds[-1]*FPS))))
+                    coming = (step+delay, reply, np.array(rear))
+            if coming is not None and (flowing or done_at is not None):
+                coming = None           # the Flow has the car: the plan is out of date
+            if coming is not None and step >= coming[0]:
+                reply, planned_from = coming[1:]
+                coming = None
+                if (flow and FORCE_REFUSE and handed and not forced and not (reply['done'] or reply['hold'] or reply.get('lost'))
+                        and flow.staged(transform) and random.random() < FORCE_REFUSE):
+                    reply, forced = dict(reply, lost=True, tries=2, forced=True), True
+                handed = False
                 if reply['done']:
                     done_at = t
                     tracker.clear()
                 elif reply['hold']:
                     tracker.clear()
+                elif reply.get('lost'):
+                    tracker.clear()
+                    if flow and supervisor.HANDOVER_PLAN:
+                        if reply.get('tries', 2) >= 2:      # asked once more first (retry_at below), then back to the
+                            flow.given = False              # Flow, the parking model asked on (no `refused` yet)
+                    elif flow:
+                        flow.note_refused(transform, real=not reply.get('forced'))
+                    if flow and reply.get('tries', 2) >= 2:
+                        flow.restage = True
+                    else:
+                        retry_at = step+RETRY_TICKS     # once more from the same model before the Flow is asked
                 else:
-                    tracker.set_path(np.array(rear), reply['rows'])
+                    if flow:
+                        flow.note_accepted()
+                    tracker.set_path(planned_from, reply['rows'])
                     if args.watch:      # the teacher's plan, blue forward / red reverse, until the next replan
                         path, gears = tracker.path, tracker.gears
                         for a, b, g in zip(path[:-1], path[1:], gears[1:]):
@@ -439,12 +571,19 @@ class Collector:
                                    roll=transform.rotation.roll, vx=velocity.x, vy=velocity.y, speed=speed,
                                    steer=control.steer, throttle=control.throttle, brake=control.brake,
                                    reverse=bool(control.reverse), plan=plans-1, walkers=walker_now,
-                                   controller='flow' if flowing else 'teacher',
+                                   controller='flow' if flowing else 'teacher', how=flow.how if flow and flowing else None,
+                                   perceived=flow.seen_walkers if flow else None,
                                    flow_action=flow.action if flowing else None,
+                                   refused=bool(flow.refused_pose is not None and not flow.refused_left) if flow else None,
                                    gate=getattr(flow, 'gate_log', None) if flow else None))
             step += 1
             if self.collisions:
                 outcome = 'collision'
+                break
+            if (COLLECT_CUT and flow and not flowing and done_at is None and handed_at is not None
+                    and t-handed_at >= COLLECT_CUT and tracker.path is not None
+                    and all(w.get('phase', 'cleared') == 'cleared' for w in (hard.walkers if hard else []))):
+                outcome = 'handed'
                 break
             if done_at is not None and t >= done_at+SETTLE_TICKS/FPS:
                 outcome = 'parked'
@@ -469,7 +608,9 @@ class Collector:
                                 final_error=error, frames=len(frames), plans=plans,
                                 sources={k: sources.count(k) for k in set(sources)},
                                 flow=dict(activations=flow.activations, decisions=flow.decisions,
-                                          seconds=round(flow_ticks/FPS, 2), rows=flow_rows) if flow else None),
+                                          seconds=round(flow_ticks/FPS, 2), rows=flow_rows, hows=flow.hows, restages=flow.restages, dwells=flow.dwells,
+                                          decision_ms=milliseconds(flow.seconds)) if flow else None,
+                                plan_ms=milliseconds(plan_seconds)),
                     props=[self.box(a) for a in props], walkers=[dict(self.box(w['actor']), t0=w['t0'], stop=w['stop'], x0=w['x'], y0=w['y'], vx=w['vx'], vy=w['vy'],
                                    goal=list(w['goal']), arrived=w['arrived'], waiting_ticks=w['waiting_ticks'],
                                    detour_count=w['detour_count'], navigation_status=w['navigation_status'],
@@ -568,7 +709,7 @@ class Collector:
         if frames is not None:      # the 10 Hz trace also of a failed episode (small; the images go)
             with open(os.path.join(folder, 'frames.json'), 'w') as f:
                 json.dump(frames, f)
-        if meta['result']['outcome'] != 'parked':
+        if meta['result']['outcome'] != 'parked' and not os.environ.get('KEEP_FAILED'):
             for name in self.image_names+['measurements']:
                 shutil.rmtree(os.path.join(folder, name), ignore_errors=True)
         elif frames is not None:
@@ -587,6 +728,12 @@ class Collector:
         self.link.close()
         if self.flow:
             self.flow.close()
+
+
+def milliseconds(seconds):
+    """mean, 95 % and the largest, the first one (warming up) left out."""
+    a = 1000*np.array(seconds[1:] or seconds or [0.])
+    return [round(float(v), 1) for v in (a.mean(), np.percentile(a, 95), a.max())]
 
 
 def sfm_box(x, y, yaw, length, width, vx=0., vy=0.):
@@ -635,32 +782,38 @@ def main():
     parser.add_argument('--workers', type=int, default=1)
     parser.add_argument('--first', type=int, default=0, help='first episode number of the schedule')
     parser.add_argument('--count', type=int, default=1, help='episodes this worker runs')
-    parser.add_argument('--slots', default='all', choices=('all', 'train', 'benchmark'),
+    parser.add_argument('--slots', default='all', choices=('all', 'train', 'benchmark', 'heldout'),
                         help='all 32 slots of rows 2 and 3, the 16 between the benchmark slots, or the 16 benchmark slots')
+    parser.add_argument('--seed-base', type=int, default=0)
+    parser.add_argument('--fresh', action='store_true', help='load the map anew first')
     parser.add_argument('--weather', default='same', choices=sorted(WEATHERS))
     parser.add_argument('--renderer', default='opengl')
     parser.add_argument('--depth', type=int, default=1, help='also save the 6 depth cameras (depth_*) the CAA / DDP depth loss uses')
     parser.add_argument('--watch', action='store_true', help='demo: top-down view over the car in the server window, real time')
-    parser.add_argument('--walkers', default='teacher', choices=('teacher', 'ped_crossing', 'ped_front_clear', 'training', 'hardcore', 'head_on', 'nonyield', 'behind_demo', 'cases'),
+    parser.add_argument('--walkers', default='teacher', choices=('teacher', 'ped_crossing', 'ped_front_clear', 'training', 'hardcore', 'head_on', 'nonyield', 'behind_demo', 'cases', 'parkingscenes', 'stagegrid', 'ddpobs'),
                         help="the teacher's walker scenario, or a pedestrian scene of the dynamic Flow's training (training: "
                              "either, per episode); the latter two come without props and the teacher plans without them")
     parser.add_argument('--flow-port', type=int, default=0, help='dynamic-avoidance Flow worker (supervisor.py); 0: none')
     parser.add_argument('--flow-authkey', default='lot-flow')
+    parser.add_argument('--truth-plan', action='store_true', help="comparison: the parking plan is checked against the simulator's parked cars")
     parser.add_argument('--images', type=int, default=1, help='0: the camera frames are not written')
     parser.add_argument('--last', type=int, default=None, help='stop before this episode number (resuming a round: '
                         'episodes with a meta.json are passed over, so --count alone would run on into the next round)')
     args = parser.parse_args()
-    args.slots = dict(all=SLOTS, train=[s for s in SLOTS if s % 2], benchmark=[s for s in SLOTS if s % 2 == 0])[args.slots]
+    args.slots = dict(all=SLOTS, train=[s for s in SLOTS if s % 2], benchmark=[s for s in SLOTS if s % 2 == 0], heldout=[19, 26, 34, 45])[args.slots]
     os.makedirs(args.out, exist_ok=True)
     collector = Collector(args)
     try:
-        n, attempt, done, skips = args.first+args.worker, 0, 0, 0
+        # FLOW_ATTEMPT_BASE: every cell from this attempt on (another seed in the same cell: a collection's cells
+        # whose scene had no way out)
+        attempt_base = int(os.environ.get('FLOW_ATTEMPT_BASE', '0'))
+        n, attempt, done, skips = args.first+args.worker, attempt_base, 0, 0
         while done < args.count and (args.last is None or n < args.last):
             meta = collector.episode(n, attempt)
-            if args.walkers == 'cases' and meta is not None and meta['result']['outcome'] == 'skipped' and attempt < 2:
+            if args.walkers in ('cases', 'ddpobs') and meta is not None and meta['result']['outcome'] == 'skipped' and attempt < attempt_base+2:
                 attempt += 1        # the cell again with another seed: the schedule stays even
             else:
-                n, attempt = n+args.workers, 0
+                n, attempt = n+args.workers, attempt_base
             if meta is None:
                 continue
             skipped = meta['result']['outcome'] == 'skipped'

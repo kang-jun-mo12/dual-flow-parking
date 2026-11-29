@@ -11,6 +11,7 @@ The server takes the first candidate that passes. What the check reads is the se
 objects, or the perceived world state (perceived_scene()). staged(): the car stands where the reverse parking starts.
 """
 import math
+import os
 
 import numpy as np
 
@@ -21,6 +22,7 @@ CHUNK_STEPS = 8             # the 4 x 0.2 s actions
 SAMPLES = 12
 COLLISION_GAP = .20
 PEDESTRIAN_HALF = .35
+WALKER_RADIUS = .3           # the long look: disc of a person (evasion.py)
 PASS_SPEED, PASS_STEER, PASS_STEPS = .35, .6, 12     # 4.2 km/h, steer out 1.2 s, back 1.2 s, then straight
 ASIDE_SPEED, ASIDE_STEER, ASIDE_STEPS = .4, .6, 15   # into the side space (an empty bay), 1.5 s, then stop
 MAX_STEER_RAD, WHEELBASE_M = .9809930780518399, 3.004647
@@ -225,9 +227,8 @@ def static_ok(actions, gears, state, mask200):
 
 # ---------------------------------------------------------------- where the reverse parking starts
 AISLE_FROM_SLOT = 5.45                       # slot centre to aisle centre line, m (the lot's geometry)
-STAGE_LATERAL, STAGE_HEADING = .4, math.radians(8.)
-STAGE_PAST = 5.                              # m past the slot centre along the aisle: where the CAA / DDP data start
-STAGE_MAX = 7.5                              # ... and not further: past it the Flow backs up to it
+STAGE_PAST, STAGE_MAX, STAGE_LATERAL, STAGE_HEADING = (float(v) for v in os.environ.get('FPS_STAGE', '5.0,6.3,0.25,4').split(','))
+STAGE_HEADING = math.radians(STAGE_HEADING)     # where the parking model parks from reliably (measured)
 
 
 def aisle_frame(goal):

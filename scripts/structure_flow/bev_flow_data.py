@@ -35,14 +35,14 @@ INTENTS = ('stage', 'wait', 'forward_left', 'forward_right', 'back_left', 'back_
 MIRROR = (0, 1, 3, 2, 5, 4, 6, 7)          # the intent of the mirrored scene
 WAIT = ('cross_ahead_wait', 'cross_side_wait', 'along_let_pass', 'along_behind_wait', 'behind_let_pass', 'prop_wait',
         'stop', 'prop_stop_to_turn', 'along_wait_aside')
-STAGE = ('stage_plan', 'staged', 'stage_blocked')
+STAGE = ('stage_plan', 'staged', 'stage_blocked', 'stage_again')
 WALKERS = 3
 HORIZON = 15                # trajectory steps of 0.2 s
 HISTORY = 5                 # ego poses 0.2 .. 1 s back
 AISLE_FROM_SLOT = 5.45      # safety.AISLE_FROM_SLOT
 STILL_KEPT, STILL_EVERY = 5, 5      # rows of a standing student in a standing scene: the first 5, then every 5th
 NO_STATIC = np.zeros(T.ROWS*T.COLS//8, np.uint8)
-VEC = 4+4+4+18+3*HISTORY+len(INTENTS)+1
+VEC = 4+4+4+18+3*HISTORY+len(INTENTS)+2      # the last: the parking model has refused from here
 
 
 def intent_of(source, gear):
@@ -82,7 +82,7 @@ def relative(pose, other):
     return x, y, (math.radians(other[2]-pose[2])+math.pi) % (2*math.pi)-math.pi
 
 
-def vector(speed, steer, reverse, pose, goal, condition, history, previous_intent, elapsed):
+def vector(speed, steer, reverse, pose, goal, condition, history, previous_intent, elapsed, refused=False):
     """[VEC]: speed (signed, / 3 m/s), the steer and the direction applied before this decision (the frame recorded
     at the decision holds the control the decision gave: read from it the first steer and the gear of the answer
     would leak in), the parking planner's steer; the goal slot (x / 20, y / 20,
@@ -101,7 +101,7 @@ def vector(speed, steer, reverse, pose, goal, condition, history, previous_inten
     one_hot = [0.]*len(INTENTS)
     if previous_intent is not None:
         one_hot[previous_intent] = 1.
-    return np.asarray(out+one_hot+[min(elapsed/50., 2.)], np.float32)
+    return np.asarray(out+one_hot+[min(elapsed/50., 2.), 1. if refused else 0.], np.float32)
 
 
 def episode_rows(folder):
