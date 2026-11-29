@@ -24,7 +24,7 @@ CASE_KO = {'along': '측면통과보행자', 'cross': '횡단보행자', 'head_o
 def korean_name(r, folder):
     v = verdict(r)
     if v == 'success':
-        head = '성공_%.1f초%s' % (r['time'], '' if r['time'] <= 30. else '(30초초과)')
+        head = '성공_%.1f초' % r['time']
     elif v == 'collision':
         what = '보행자' if any('walker' in str(c) for c in r['collisions']) else \
             '연석' if any('sidewalk' in str(c) for c in r['collisions']) else '차량' if any('vehicle' in str(c) for c in r['collisions']) else '물체'
@@ -44,7 +44,7 @@ def note(r):
     v = verdict(r)
     text = KOREAN.get(v, v)
     if v == 'success':
-        text += ' %.1f s%s' % (r['time'], '' if r['time'] <= 30. else ' (30 s 넘음)')
+        text += ' %.1f s' % r['time']
     elif v == 'collision':
         what = ', '.join(sorted(set(str(c) for c in r['collisions'])))[:60]
         text += ' (%s%s)' % (what, ', 차 정지 중' if r.get('stood') else '')
@@ -98,7 +98,7 @@ def main():
     order = {'collision': 0, 'stuck': 1, 'timeout': 2, 'parked_outside': 3, 'success': 4}
     rows.sort(key=lambda r: (order.get(verdict(r), 0), bench_summary.KINDS.index(r['kind']) if r['kind'] in bench_summary.KINDS else 9, r['n']))
     ok = sum(verdict(r) == 'success' for r in rows)
-    head = '%s: 성공 %d/%d, 30 s 안 %d' % (a.run, ok, len(rows), sum(verdict(r) == 'success' and r['time'] <= 30. for r in rows))
+    head = '%s: 성공 %d/%d' % (a.run, ok, len(rows))
     cards = []
     for r in rows:
         v = verdict(r)
