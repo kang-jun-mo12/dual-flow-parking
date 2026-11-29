@@ -9,7 +9,6 @@ text { font-family: -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic
 .c-gray rect, rect.c-gray { fill: #F1EFE8; stroke: #888780; stroke-width: 1; }
 .c-teal rect, rect.c-teal { fill: #D5F2E6; stroke: #0F6E56; stroke-width: 2.6; }
 .c-teal rect { filter: url(#lift); }
-.badge { font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
 .c-purple rect, rect.c-purple { fill: #EEEDFE; stroke: #534AB7; stroke-width: 1; }
 .c-teal .th { fill: #085041; } .c-teal .ts { fill: #0F6E56; }
 .c-purple .th { fill: #3C3489; } .c-purple .ts { fill: #534AB7; }
@@ -127,19 +126,20 @@ text { font-family: -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic
 <text class="ts" x="380" y="828" text-anchor="middle" dominant-baseline="central">조향 · 가감속 · 기어 (CARLA)</text>
 </g>
 
-<!-- badges of the learned modules -->
-<rect x="474" y="280" width="40" height="19" rx="9.5" fill="#0F6E56"/><text class="badge" x="494" y="289.5" text-anchor="middle" dominant-baseline="central">핵심</text>
-<rect x="204" y="480" width="40" height="19" rx="9.5" fill="#0F6E56"/><text class="badge" x="224" y="489.5" text-anchor="middle" dominant-baseline="central">핵심</text>
-<rect x="444" y="480" width="40" height="19" rx="9.5" fill="#0F6E56"/><text class="badge" x="464" y="489.5" text-anchor="middle" dominant-baseline="central">핵심</text>
-<rect x="684" y="480" width="40" height="19" rx="9.5" fill="#0F6E56"/><text class="badge" x="704" y="489.5" text-anchor="middle" dominant-baseline="central">핵심</text>
+<!-- the learned modules: a flame -->
+<g transform="translate(516,293) scale(1.0)"><circle r="12.5" fill="#FFFFFF" stroke="#0F6E56" stroke-width="1.6"/><path d="M0,-8.5 C3.2,-4.6 6.2,-1.6 5.6,3 C5.1,6.4 2.7,8.3 0,8.3 C-2.7,8.3 -5.4,6.4 -5.6,3 C-5.8,-0.4 -3.6,-2.4 -2.4,-4.4 C-1.9,-2.2 -0.6,-1.2 0.4,-1.1 C-0.4,-3.6 -0.6,-6.2 0,-8.5 Z" fill="#F76707"/><path d="M0.2,0.4 C1.9,2 3,3.3 2.7,5.1 C2.4,6.6 1.3,7.4 0,7.4 C-1.4,7.4 -2.6,6.5 -2.7,5.1 C-2.8,3.4 -1.4,2.4 0.2,0.4 Z" fill="#FFD43B"/></g>
+<g transform="translate(246,493) scale(1.0)"><circle r="12.5" fill="#FFFFFF" stroke="#0F6E56" stroke-width="1.6"/><path d="M0,-8.5 C3.2,-4.6 6.2,-1.6 5.6,3 C5.1,6.4 2.7,8.3 0,8.3 C-2.7,8.3 -5.4,6.4 -5.6,3 C-5.8,-0.4 -3.6,-2.4 -2.4,-4.4 C-1.9,-2.2 -0.6,-1.2 0.4,-1.1 C-0.4,-3.6 -0.6,-6.2 0,-8.5 Z" fill="#F76707"/><path d="M0.2,0.4 C1.9,2 3,3.3 2.7,5.1 C2.4,6.6 1.3,7.4 0,7.4 C-1.4,7.4 -2.6,6.5 -2.7,5.1 C-2.8,3.4 -1.4,2.4 0.2,0.4 Z" fill="#FFD43B"/></g>
+<g transform="translate(486,493) scale(1.0)"><circle r="12.5" fill="#FFFFFF" stroke="#0F6E56" stroke-width="1.6"/><path d="M0,-8.5 C3.2,-4.6 6.2,-1.6 5.6,3 C5.1,6.4 2.7,8.3 0,8.3 C-2.7,8.3 -5.4,6.4 -5.6,3 C-5.8,-0.4 -3.6,-2.4 -2.4,-4.4 C-1.9,-2.2 -0.6,-1.2 0.4,-1.1 C-0.4,-3.6 -0.6,-6.2 0,-8.5 Z" fill="#F76707"/><path d="M0.2,0.4 C1.9,2 3,3.3 2.7,5.1 C2.4,6.6 1.3,7.4 0,7.4 C-1.4,7.4 -2.6,6.5 -2.7,5.1 C-2.8,3.4 -1.4,2.4 0.2,0.4 Z" fill="#FFD43B"/></g>
+<g transform="translate(726,493) scale(1.0)"><circle r="12.5" fill="#FFFFFF" stroke="#0F6E56" stroke-width="1.6"/><path d="M0,-8.5 C3.2,-4.6 6.2,-1.6 5.6,3 C5.1,6.4 2.7,8.3 0,8.3 C-2.7,8.3 -5.4,6.4 -5.6,3 C-5.8,-0.4 -3.6,-2.4 -2.4,-4.4 C-1.9,-2.2 -0.6,-1.2 0.4,-1.1 C-0.4,-3.6 -0.6,-6.2 0,-8.5 Z" fill="#F76707"/><path d="M0.2,0.4 C1.9,2 3,3.3 2.7,5.1 C2.4,6.6 1.3,7.4 0,7.4 C-1.4,7.4 -2.6,6.5 -2.7,5.1 C-2.8,3.4 -1.4,2.4 0.2,0.4 Z" fill="#FFD43B"/></g>
 
 <!-- legend -->
 <rect class="c-gray" x="40" y="895" width="14" height="14" rx="3"/>
 <text class="ts" x="62" y="902" dominant-baseline="central">사전 학습 모델 · 입출력</text>
 <rect class="c-teal" x="250" y="895" width="14" height="14" rx="3"/>
-<text class="ts" x="272" y="902" dominant-baseline="central">학습한 모델 (핵심)</text>
-<rect class="c-purple" x="400" y="895" width="14" height="14" rx="3"/>
-<text class="ts" x="422" y="902" dominant-baseline="central">계산 · 규칙 모듈 (학습 없음)</text>
+<g transform="translate(290,902) scale(0.75)"><circle r="12.5" fill="#FFFFFF" stroke="#0F6E56" stroke-width="1.6"/><path d="M0,-8.5 C3.2,-4.6 6.2,-1.6 5.6,3 C5.1,6.4 2.7,8.3 0,8.3 C-2.7,8.3 -5.4,6.4 -5.6,3 C-5.8,-0.4 -3.6,-2.4 -2.4,-4.4 C-1.9,-2.2 -0.6,-1.2 0.4,-1.1 C-0.4,-3.6 -0.6,-6.2 0,-8.5 Z" fill="#F76707"/><path d="M0.2,0.4 C1.9,2 3,3.3 2.7,5.1 C2.4,6.6 1.3,7.4 0,7.4 C-1.4,7.4 -2.6,6.5 -2.7,5.1 C-2.8,3.4 -1.4,2.4 0.2,0.4 Z" fill="#FFD43B"/></g>
+<text class="ts" x="306" y="902" dominant-baseline="central">학습한 모델 (핵심)</text>
+<rect class="c-purple" x="440" y="895" width="14" height="14" rx="3"/>
+<text class="ts" x="462" y="902" dominant-baseline="central">계산 · 규칙 모듈 (학습 없음)</text>
 <text class="ts" x="40" y="935" dominant-baseline="central">주차 궤적 생성기는 미리 학습해 고정했고, 회피 정책 · 위험 예측기 · BEV 점유·움직임 추정 네트워크를 학습했습니다.</text>
 <text class="ts" x="40" y="957" dominant-baseline="central">주차 궤적 생성기의 궤적 샘플은 주차 차량 점유 지도와 겹치지 않는 대표 궤적으로 골라 씁니다.</text>
 </svg>
