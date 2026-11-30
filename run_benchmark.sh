@@ -8,6 +8,10 @@
 #   ORACLE=1      the privileged teacher (training/teacher.py, reads the simulator's objects) drives every take-over
 #                 instead of the avoidance Flow: the check that every episode can be parked (tools/bench_verify.py)
 #   IMAGES=1      also save the 6 camera images at 10 Hz (camera_*/NNNN.png; TOP_VIEW=1 adds a camera from above)
+# Ablations (README, the component comparison):
+#   NOFLOW=1                   no avoidance policy: the parking trajectory generator alone (no system server)
+#   SYSTEM_ARGS="--evade 0"    the candidate action safety filter's short check only; "--evade -1": no filter
+#   FLOW_RISK=rule FLOW_GATE_WALKERS=perceived   the rule's verdict on the perceived people in the risk predictor's place
 # Episodes already in OUT_FOLDER are not driven again. The summary: python tools/bench_summary.py OUT_FOLDER
 OUT=${1:?usage: run_benchmark.sh OUT_FOLDER WEATHER [CARLA_PORT] [EPISODES.json]}
 WEATHER=${2:?WEATHER: same, mild or large}
@@ -26,14 +30,18 @@ else
   LIST=$(seq 0 95)
 fi
 TEACHER=""; [ "$ORACLE" = "1" ] && TEACHER="--teacher $ROOT/training --teacher-drives 1"
+FLOW_PORT=6510; [ "$NOFLOW" = "1" ] && FLOW_PORT=0
 cd "$ROOT/scripts" || exit 1
 
-$PY311 -u structure_flow/system_server.py --port 6510 --refiner "$W/bev_refiner.pt" --flow "$W/avoidance_flow.pt" \
-  --arbiter "$W/arbiter.pt" $TEACHER > "$OUT/system.log" 2>&1 < /dev/null &
-SYSTEM=$!
+SYSTEM=""
+if [ "$FLOW_PORT" != "0" ]; then
+  $PY311 -u structure_flow/system_server.py --port 6510 --refiner "$W/bev_refiner.pt" --flow "$W/avoidance_flow.pt" \
+    --arbiter "$W/arbiter.pt" $TEACHER ${SYSTEM_ARGS:-} > "$OUT/system.log" 2>&1 < /dev/null &
+  SYSTEM=$!
+fi
 $PY311 -u structure_flow/model_server.py "$W/parking_model.pt" --port 6410 > "$OUT/model.log" 2>&1 < /dev/null &
 MODEL=$!
-stop() { kill $SYSTEM $MODEL ${SCENE:-} 2>/dev/null; }
+stop() { kill ${SYSTEM:-} $MODEL ${SCENE:-} 2>/dev/null; }
 trap stop EXIT
 ready() {       # ready LOG WORDS PID: the process says it listens, or it has ended
   until grep -q "$2" "$1" 2>/dev/null; do
@@ -42,14 +50,14 @@ ready() {       # ready LOG WORDS PID: the process says it listens, or it has en
   done
 }
 ready "$OUT/model.log" "model ready" $MODEL
-ready "$OUT/system.log" "listening" $SYSTEM
+[ -n "$SYSTEM" ] && ready "$OUT/system.log" "listening" $SYSTEM
 $PY311 -u structure_flow/scene_server.py "$OUT" --port 6315 --model-port 6410 > "$OUT/scene.log" 2>&1 < /dev/null &
 SCENE=$!
 ready "$OUT/scene.log" "listening" $SCENE
 
 drive() {       # drive N [--fresh]: one episode
   $PY37 -u structure_flow/drive.py "$OUT" --port "$PORT" --server-port 6315 --first "$1" --last $(($1+1)) --count 1 \
-    --renderer dx --depth 0 --images ${IMAGES:-0} --walkers ddpobs --weather "$WEATHER" --flow-port 6510 $2 2>&1 \
+    --renderer dx --depth 0 --images ${IMAGES:-0} --walkers ddpobs --weather "$WEATHER" --flow-port $FLOW_PORT $2 2>&1 \
     | grep -v "^WARNING" | tee -a "$OUT/client.log" | grep "^ep"
 }
 for n in $LIST; do

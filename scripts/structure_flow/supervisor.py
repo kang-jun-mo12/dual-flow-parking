@@ -39,6 +39,11 @@ HANDBACK_ON_STOP = os.environ.get('FLOW_HANDBACK', '') == 'stop'
 # model is not ready to take the car from here (its third output), the parking model else. No staged box, no call back
 # after two plans without a way in, no look at the start pose, no limit on the staging time.
 SWITCH_ARBITER = os.environ.get('FLOW_SWITCH', 'arbiter') == 'arbiter'
+# ablations (2026-11-30): FLOW_RISK=rule - the rule's gate verdict (a conflict: 1, none: 0) in place of the learned
+# arbiter's walker and prop probabilities, all else (its timing, the hand-over) as the system's;
+# FLOW_GATE_WALKERS=perceived - the gate sees the people of the perception (seen_walkers), not the simulator's walkers
+RISK_RULE = os.environ.get('FLOW_RISK', '') == 'rule'
+GATE_PERCEIVED = os.environ.get('FLOW_GATE_WALKERS', '') == 'perceived'
 READY_ON, READY_OFF = (float(v) for v in os.environ.get('FLOW_READY', '0.4,0.1').split(','))
 # collection with the arbiter's switching: FLOW_DWELL=LO,HI - the hand-over at the start box is the rule's (the driver's
 # chunk is a stop inside the staged box) after the car has stood there LO..HI s (the arbiter's rows of that state)
@@ -239,6 +244,18 @@ class FlowDriver:
                              ever_moving=True))
         return rows
 
+    def perceived_tracks(self):
+        """The people of the perception (seen_walkers: actor frame x, y, vx, vy, confidence) as the gate's tracks."""
+        rows = []
+        for k, w in enumerate(self.seen_walkers or []):
+            if len(w) < 5 or float(w[4]) <= .5:
+                continue
+            x, y, vx, vy = (float(v) for v in w[:4])
+            yaw = math.atan2(vy, vx) if math.hypot(vx, vy) > .1 else 0.
+            rows.append(dict(object_id='walker-p{}'.format(k), class_name='pedestrian', x=x, y=y, vx=vx, vy=vy,
+                             yaw=yaw, length=.6, width=.6, age_s=0., hits=10, ever_moving=True))
+        return rows
+
     def path_states(self, transform, tracker):
         """The teacher's plan left to drive, as the gate's K4 states [x, y, yaw, direction, 0, speed km/h] in the
         actor frame (rear axle points), from the plan point nearest to the car."""
@@ -350,7 +367,7 @@ class FlowDriver:
     def decide(self, t, transform, speed, applied, walkers, tracker, base_steer, futures=None):
         """Run the gate; while it holds, one Flow decision. True while the Flow should drive. The walkers and futures of
         the simulator go into the log, and to the server only when its check reads the truth."""
-        tracks = self.tracks(transform, walkers)
+        tracks = self.perceived_tracks() if GATE_PERCEIVED else self.tracks(transform, walkers)
         pose = [transform.location.x, transform.location.y, transform.rotation.yaw]
         history, self.poses = list(self.poses), (self.poses+[pose])[-6:]
         report = self.gate.update(t, tracks+self.prop_tracks(transform), self.path_states(transform, tracker), 0,
@@ -363,6 +380,9 @@ class FlowDriver:
             # the learned arbiter in the rule's place: is the plan's way blocked, by a walker, by a prop - with the
             # rule's own timing (active with a conflict, let go after gate_clear_s without one)
             p_walker, p_prop = self.arbiter_p[:2]
+            if RISK_RULE:       # ablation: the rule's verdict in the arbiter's place
+                p_walker = float(walker_conflict)
+                p_prop = float(any(str(r.get('object_id', '')).startswith('prop') for r in report.get('tracks', [])))
             level = ARBITER_OFF if self.arbiter_active else ARBITER_ON
             walker_conflict = p_walker >= level
             if walker_conflict or p_prop >= level:

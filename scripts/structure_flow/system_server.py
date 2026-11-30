@@ -56,7 +56,7 @@ class Car:
         import bev_flow_runtime
         import bev_perceived
         from open_frontend.tracker import Tracker
-        self.lock, self.screen, self.evade, self.guard = lock, args.screen, bool(args.evade), bool(args.guard)
+        self.lock, self.screen, self.evade, self.guard = lock, args.screen, int(args.evade), bool(args.guard)
         self.beside, self.teacher, self.teacher_drives = bool(args.beside), bool(args.teacher), args.teacher_drives
         self.rows, self.steps, self.segment, self.memory, self.led = [], [], 0, {}, False
         self.stood, self.rescues = 0, 0
@@ -229,8 +229,13 @@ class Car:
         else:
             mask200 = np.asarray(message['observation']['flow_static_physical_mask'], bool)
             moving = [f for f in message['futures'] if not f.get('static')]         # the props are in the mask
-        chosen, self.how, self.detail = evasion.choose(proposed, info, mask200, moving) if self.evade else \
-            (next((c for c in proposed if safety.safe(c['actions'], c['gears'], info, mask200, moving)), None), 'flow', {})
+        if self.evade > 0:
+            chosen, self.how, self.detail = evasion.choose(proposed, info, mask200, moving)
+        elif self.evade == 0:
+            chosen, self.how, self.detail = (next((c for c in proposed if safety.safe(c['actions'], c['gears'], info,
+                                                                                     mask200, moving)), None), 'flow', {})
+        else:           # ablation: no safety filter, the Flow's first candidate as it is
+            chosen, self.how, self.detail = (proposed[0] if len(proposed) else None), 'flow', {}
         if chosen is None:
             chosen = dict(actions=np.array([[float(world['steer']), 0.]]*4, np.float32), gears=np.ones(4, np.int64),
                           intent=bev_flow_data.intent_of('stop', 1), probability=0.)
@@ -318,7 +323,7 @@ def main():
                         help='what the safety check reads: the simulator, or the perceived world state')
     parser.add_argument('--port', type=int, default=6510)
     parser.add_argument('--latency', type=float, default=.2, help='s until a decision takes effect: the Flow decides for then (0: at once)')
-    parser.add_argument('--evade', type=int, default=1, help='0: the 1.3 s check only, without the long look of evasion.py')
+    parser.add_argument('--evade', type=int, default=1, help='0: the 1.3 s check only, without the long look of evasion.py; -1: no check at all (ablation)')
     parser.add_argument('--guard', type=int, default=0, help='1: comparison, the rule of blocked() beside the arbiter')
     parser.add_argument('--beside', type=int, default=0, help='1: comparison, the rule for a person out of sight beside the car')
     parser.add_argument('--teacher', help='training only: the folder with teacher.py, whose label of every decision is recorded '
