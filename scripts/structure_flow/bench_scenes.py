@@ -24,8 +24,12 @@ lie on - 3.5 m or more from the car's start and 5 m or more before the slot (sce
 rule; scene_server.BENCH_PROP for the place across), never in the slot's mouth nor where the reverse parking swings.
 
 Nothing makes the parking impossible, by construction: the pedestrians never react to the car, walk one straight line
-at a constant pace and leave the scene at its end (one held up by a parked car for 2 s is taken out) - none stands in
-the way for good; a pedestrian coming at the car leaves the side of the aisle away from its line free (head_on, behind:
+at a constant pace and at its end walk on out of the car's way (scenes.exit_route: along the aisle to the lane past the
+slot rows, to the outer lane behind the outer row, along it to the lot's other end, where they stand) - none stands in
+the way for good, none leaves the scene (2026-11-30; before, BENCH_EXIT=0, they were taken out at the line's end); a
+crossing pedestrian stands in view at the aisle's edge from the start and sets off at its trigger (or once the car
+has not come 0.5 m nearer for 3 s), crosses from 1.95 m off the car's line to 1.95 m past it and walks out along that side of the aisle away from the slot
+(clear of the longest parked car's front, 0.73 m past the bumper line); one held up by a parked car for 2 s is taken out; a pedestrian coming at the car leaves the side of the aisle away from its line free (head_on, behind:
 only where the lot has room behind the car's start to draw back, else the slot's cases change starts); the static
 object keeps 2.6 m free beside it (the car's 1.85 m and 0.35 m either side) and the scene server's planner finds a way
 round it (detour_route) before
@@ -42,6 +46,10 @@ KINDS = ('along', 'cross', 'head_on', 'behind', 'prop', 'prop_cross')
 EPISODES = 96
 NEAR = ('along', 'cross', 'head_on', 'behind')      # the starts 4.8 and 1.6 m before the slot
 SEED = 910000
+EXIT = os.environ.get('BENCH_EXIT', '1') != '0'      # pedestrians walk out and stay (the benchmark since 2026-11-30)
+CROSS_WALK = (3.5, 7.4)     # u a crossing pedestrian stands at, crosses to and walks out along: 1.1 m from the bumper
+#                             lines (a 6.27 m car's front reaches 0.73 m past them; a walker is 0.19 m wide each
+#                             way), 1.95 m off the aisle centre line
 REROLLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'bench_rerolls.json')
 CROSS_ENDS = (3.0, 7.9)     # u: between the bumper lines of the two rows (2.4, 8.5), clear of the parked cars
 AISLE = 5.45                # u of the aisle centre line (town04_hardcore_v7.json aisle_u_m)
@@ -99,6 +107,8 @@ class ObstacleScene(scenes.NonYieldingWalkers):
     """The pedestrians of one benchmark episode (kinds cross, head_on, behind, prop, prop_cross; `along` is
     scenes.ParkingScenesWalker) and the car's start. The scene frame's v runs along the car's heading."""
 
+    STAY = EXIT
+
     def __init__(self, slot, start, kind, seed, ego_start):
         scenes.HardcoreWalkers.__init__(self, slot, seed)
         f = self.frame
@@ -129,8 +139,19 @@ class ObstacleScene(scenes.NonYieldingWalkers):
             lo, hi = (-3., 6.) if kind == 'prop_cross' else (max(s0+5., -2.), min(s0+10., 9.))
             v = min(rng.uniform(lo, hi), self.front-2.)
             ends = CROSS_ENDS if side > 0 else CROSS_ENDS[::-1]
-            walkers.append(('cross_0', [(ends[0], v), (ends[1], v)], dict(kind='v_at_least', v=v-rng.uniform(4., 6.5)),
-                            rng.uniform(1., 1.5)))
+            trigger = dict(kind='v_at_least', v=v-rng.uniform(4., 6.5))
+            pace = rng.uniform(1., 1.5)
+            if EXIT:
+                # standing at the edge from the start, setting off at the trigger or once the car has stood 1.5 s
+                # (after leaving its start, or 5 s into the episode): a car waiting for the standing pedestrian
+                # would wait for good
+                # ... or once the car has not come 0.5 m nearer for 3 s (5 s into the episode at the earliest),
+                # standing or going to and fro: a pedestrian does not wait for good for a car that does not come
+                trigger.update(stall_s=3., stall_after_s=5.)
+                there = CROSS_WALK if ends[1] > ends[0] else CROSS_WALK[::-1]
+                walkers.append(('cross_0', [(there[0], v), (there[1], v)], trigger, pace))
+            else:
+                walkers.append(('cross_0', [(ends[0], v), (ends[1], v)], trigger, pace))
         elif kind == 'head_on':
             u = line+side*rng.uniform(*HEAD_ON_OFF)
             v0 = min(s0+rng.uniform(12., 16.), self.front-1.)
@@ -142,6 +163,21 @@ class ObstacleScene(scenes.NonYieldingWalkers):
         for name, route, trigger, pace in walkers:
             self.kinds.append(name.rsplit('_', 1)[0])
             self.paths[name] = [f.world(*p) for p in route]
+            if EXIT:        # on out of the car's way: along the aisle away from the slot (crossing: from where it
+                #             crossed to), then scenes.exit_route
+                if name.startswith('cross'):
+                    away = 1. if route[-1][1] >= 0. else -1.
+                    a, b = f.world(route[-1][0], route[-1][1]), f.world(route[-1][0], route[-1][1]+away)
+                    dy = 1. if b[1] > a[1] else -1.
+                else:
+                    dy = 1. if self.paths[name][-1][1] > self.paths[name][0][1] else -1.
+                    # a start past the end lane, on the walkway beyond the kerb, moves to the lane: from there a
+                    # walker cannot step onto the lot and is taken out held up (head_on of n3, n51 before)
+                    x0, y0 = self.paths[name][0]
+                    self.paths[name][0] = (x0, min(max(y0, scenes.EXIT_END_Y[0]), scenes.EXIT_END_Y[1]))
+                    self.paths[name] = scenes.trim_to_end_lane(self.paths[name], dy)
+                end = self.paths[name][-1]
+                self.paths[name] = self.paths[name]+scenes.exit_route(end[0], end[1], dy)
             self.plan[name], self.paces[name] = trigger, pace
             self.order.append(name)
             self.triggers[name] = dict(center_uv=[AISLE, s0], radius_m=0.)      # for the meta only
@@ -152,10 +188,24 @@ class ObstacleScene(scenes.NonYieldingWalkers):
     def corridor_points(self, spacing=.25):
         return []           # the DDP evaluator's parked cars stay as they are
 
+    def spawn(self, spawn_fn, blueprints, rng):
+        """As NonYieldingWalkers.spawn, but a crossing pedestrian stays in view where it stands (EXIT)."""
+        failed = scenes.HardcoreWalkers.spawn(self, spawn_fn, blueprints, rng)
+        if failed is None:
+            for w in self.walkers:
+                if not (EXIT and w['name'].startswith('cross')):
+                    self.hide(w)
+        return failed
+
+    def appear(self, w, ego_xy):
+        if EXIT and w['name'].startswith('cross'):
+            return True         # standing at its route's start since the episode began: it sets off from there
+        return scenes.NonYieldingWalkers.appear(self, w, ego_xy)
+
 
 def make(slot, start, kind, seed, ego_start):
     if kind == 'along':
-        scene = scenes.ParkingScenesWalker(ego_start, seed)
+        scene = scenes.ParkingScenesWalker(ego_start, seed, exit=EXIT)
         scene.prop_count, scene.kind = 0, kind
         return scene
     return ObstacleScene(slot, start, kind, seed, ego_start)

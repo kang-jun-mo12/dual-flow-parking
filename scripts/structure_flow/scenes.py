@@ -383,6 +383,36 @@ def case_fits(slot, flip, case):
             return False
     return case_start_v(frame, aisle, case) is not None
 STUCK_SECONDS_WALKER = 2.       # a walker held up by a parked car this long is taken out of the scene
+STALL_M = .5                    # a planned stand (stall_s) counts the car as coming while it gets this much nearer
+
+# The obstacle benchmark's pedestrians do not leave the scene (2026-11-30): at the end of its route a pedestrian walks
+# on out of the car's way - along the aisle to the lane past the end of the slot rows, across it to the outer lane
+# behind the outer row on its side of the aisle, along that to the lot's other end - and stands there. The lanes are
+# inside LOT_BOUND and clear of the parked cars (rows end at y -237.0 / -186.9; the longest car, 6.27 m, reaches
+# x 301.6 / 269.4 from the outer rows), the lamp posts (x 294.6 / 275.8 at y -234.7 / -185.3) and the kerbs.
+EXIT_END_Y = (-240., -182.5)        # the end lanes, past the slot rows
+EXIT_OUTER_X = (266.6, 303.)        # the outer lanes, behind the outer rows
+EXIT_AISLE_X = 285.6                # the aisle's centre line (the car's line)
+
+
+def exit_route(x, y, dy):
+    """Waypoints after (x, y), the end of a pedestrian's route, heading along world y by dy (+1 / -1): to the end lane
+    that way (not past it), to the outer lane on its side of the aisle, along that to the other end lane."""
+    near, far = (EXIT_END_Y[1], EXIT_END_Y[0]) if dy > 0 else (EXIT_END_Y[0], EXIT_END_Y[1])
+    outer = EXIT_OUTER_X[1] if x > EXIT_AISLE_X else EXIT_OUTER_X[0]
+    return [(x, near), (outer, near), (outer, far)]
+
+
+def trim_to_end_lane(route, dy):
+    """A route along world y that runs on past its end lane (onto the walkway beyond) ends at the lane instead."""
+    near = EXIT_END_Y[1] if dy > 0 else EXIT_END_Y[0]
+    out = [route[0]]
+    for x, y in route[1:]:
+        if (y-near)*dy > 0:
+            out.append((x, near))
+            break
+        out.append((x, y))
+    return out
 
 
 class NonYieldingWalkers(HardcoreWalkers):
@@ -522,6 +552,7 @@ class NonYieldingWalkers(HardcoreWalkers):
         return self.paces[name]
 
     HIDDEN_X = 232.             # waiting walkers stand here, off the lot (the removed ones at x 240)
+    STAY = False                # True: a walker at its route's end stands there (bench_scenes), not taken out
     APPEAR_CLEAR = 3.4          # m from the car's centre: a walker is not set down closer than this
 
     def spawn(self, spawn_fn, blueprints, rng):
@@ -589,12 +620,20 @@ class NonYieldingWalkers(HardcoreWalkers):
         elif getattr(self, 'standing_since', None) is None:
             self.standing_since = t
         stood = 0. if getattr(self, 'standing_since', None) is None else t-self.standing_since
+        # the car's progress along v (towards a crossing ahead): when it last came STALL_M nearer
+        if getattr(self, 'best_v', None) is None or v > self.best_v+STALL_M:
+            self.best_v, self.best_v_t = v, t
         for w in self.walkers:
             if w['phase'] != 'waiting':
                 continue
             plan = self.plan[w['name']]
             waited = bool(plan['kind'] == 'v_at_least' and plan.get('stood_s') and v < plan['v']
-                          and abs(v-self.start_v) >= 1. and stood >= plan['stood_s'])
+                          and (abs(v-self.start_v) >= 1. or t >= plan.get('stood_after_s', 1e9))
+                          and stood >= plan['stood_s'])
+            # ... or the car does not come (standing or to and fro, 2026-11-30: a car that went back and forth before
+            # the standing pedestrian for 90 s was never stood still for stood_s): it sets off all the same
+            waited = waited or bool(plan['kind'] == 'v_at_least' and plan.get('stall_s') and v < plan['v']
+                                    and t >= plan.get('stall_after_s', 0.) and t-self.best_v_t >= plan['stall_s'])
             if (plan['kind'] == 'at_once' or (plan['kind'] == 'v_at_least' and v >= plan['v']) or waited
                     or (plan['kind'] == 'reversing_in' and ready)
                     or (plan['kind'] == 'after' and v <= plan.get('max_v', 1e9)
@@ -612,7 +651,9 @@ class NonYieldingWalkers(HardcoreWalkers):
                 while w['waypoint'] < len(w['route']) and math.hypot(point[0]-w['route'][w['waypoint']][0],
                                                                      point[1]-w['route'][w['waypoint']][1]) < .22:
                     w['waypoint'] += 1
-                if w['waypoint'] >= len(w['route']):
+                if w['waypoint'] >= len(w['route']) and self.STAY:
+                    w['phase'], w['arrived'], w['navigation_status'] = 'standing', True, 'stands_at_its_end'
+                elif w['waypoint'] >= len(w['route']):
                     self.remove(w, 'left_the_scene')
                 elif t-w['moved_at'] > STUCK_SECONDS_WALKER:
                     self.remove(w, 'held_up_removed')
@@ -666,9 +707,10 @@ class ParkingScenesWalker:
     SPEED = 1.2
     END_Y = -178.
 
-    def __init__(self, start, seed):
+    def __init__(self, start, seed, exit=False):
         import types
         rng = random.Random(int(seed))
+        self.exit = exit        # bench_scenes: on past the lot's end along the exit route (exit_route), never taken out
         self.ego_start = start
         x, y, _ = start
         self.point = (x+2., max(y+rng.uniform(-30., -10.), -239.8))
@@ -679,6 +721,9 @@ class ParkingScenesWalker:
     def start(self, rng):
         return self.ego_start
 
+    def pace(self, name):
+        return self.SPEED
+
     def corridor_points(self):
         return []           # ParkingScenes keeps no slot free for the walker
 
@@ -687,9 +732,10 @@ class ParkingScenesWalker:
         if actor is None:
             return 'parkingscenes'
         end = (self.point[0], self.END_Y)
+        route = [self.point]+exit_route(self.point[0], self.point[1], 1.) if self.exit else [self.point, end]
         self.walkers.append(dict(actor=actor, id=actor.id, name='parkingscenes', scene='parkingscenes',
                                  x=self.point[0], y=self.point[1], vx=0., vy=self.SPEED, t0=0., stop=1e9,
-                                 position=self.point, velocity=(0., 0.), route=[self.point, end], waypoint=1, goal=end,
+                                 position=self.point, velocity=(0., 0.), route=route, waypoint=1, goal=route[-1],
                                  arrived=False, waiting_ticks=0, detour_count=0, navigation_status='walking',
                                  phase='walking'))
         return None
@@ -699,6 +745,20 @@ class ParkingScenesWalker:
         for w in self.walkers:
             location, velocity = w['actor'].get_location(), w['actor'].get_velocity()
             w['position'], w['velocity'] = (location.x, location.y), (velocity.x, velocity.y)
+            if self.exit:       # along the route at SPEED, then standing at its end
+                point, command = w['position'], (0., 0.)
+                while w['waypoint'] < len(w['route']) and math.hypot(point[0]-w['route'][w['waypoint']][0],
+                                                                     point[1]-w['route'][w['waypoint']][1]) < .22:
+                    w['waypoint'] += 1
+                if w['waypoint'] >= len(w['route']):
+                    w['phase'], w['arrived'], w['navigation_status'] = 'standing', True, 'stands_at_its_end'
+                elif t >= 0.:
+                    target = w['route'][w['waypoint']]
+                    dx, dy = target[0]-point[0], target[1]-point[1]
+                    norm = max(.001, math.hypot(dx, dy))
+                    command = (dx/norm*self.SPEED, dy/norm*self.SPEED)
+                walk(w['actor'], command)
+                continue
             if w['phase'] == 'walking' and w['position'][1] > self.END_Y:
                 w['phase'], w['arrived'], w['navigation_status'] = 'cleared', True, 'left_the_scene'
                 w['actor'].set_simulate_physics(False)
@@ -708,6 +768,8 @@ class ParkingScenesWalker:
         return [[w['position'][0], w['position'][1], w['velocity'][0], w['velocity'][1]] for w in self.walkers]
 
     def futures(self, transform, steps=40, dt=.1):
+        if self.exit:       # the route at SPEED, as NonYieldingWalkers.futures
+            return NonYieldingWalkers.futures(self, transform, steps, dt)
         out = []
         for w in self.walkers:
             p = np.array(w['position'], float)
