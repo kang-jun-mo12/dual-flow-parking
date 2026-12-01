@@ -15,16 +15,16 @@ from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.patches import Polygon, Rectangle
 import numpy as np
 
-plt.rcParams['font.family'] = 'Malgun Gothic'
+plt.rcParams['font.family'] = 'DejaVu Sans'
 plt.rcParams['axes.unicode_minus'] = False
 INTENTS = ('stage', 'wait', 'forward_left', 'forward_right', 'back_left', 'back_right', 'back_away', 'forward_away')
-KOREAN = {'stage': '정렬', 'wait': '기다림', 'forward_left': '앞·왼쪽 우회', 'forward_right': '앞·오른쪽 우회',
-          'back_left': '뒤로·왼쪽', 'back_right': '뒤로·오른쪽', 'back_away': '뒤로 물러남', 'forward_away': '앞으로 비켜감',
-          'parking': '주차 주행'}
+NAME = {'stage': 'go to staging', 'wait': 'wait', 'forward_left': 'forward, pass left', 'forward_right': 'forward, pass right',
+        'back_left': 'back, to the left', 'back_right': 'back, to the right', 'back_away': 'back away', 'forward_away': 'move forward away',
+        'parking': 'parking'}
 COLOR = {'stage': '#4C78A8', 'wait': '#E45756', 'forward_left': '#72B7B2', 'forward_right': '#17BECF', 'back_left': '#B279A2',
          'back_right': '#FF9DA6', 'back_away': '#F58518', 'forward_away': '#9D755D', 'parking': '#2CA02C', 'how_flow': '#4C78A8', 'how_evade': '#F58518', 'how_short': '#B279A2', 'how_stand': '#E45756'}
 HALF_L, HALF_W = 2.4, 1.08
-HOW = {'flow': '첫 안전 후보', 'evade': '회피 우선', 'short': '단기 안전 후보', 'stand': '정지'}
+HOW = {'flow': 'first safe candidate', 'evade': 'evade first', 'short': 'short-term safe candidate', 'stand': 'stop'}
 # a walker out of the scene waits far from the lot (x 232 or 240; the lot is x 264..304)
 OUT_X = 255.
 LEFT_SECONDS = 2.     # how long the spot a walker left from stays marked
@@ -122,8 +122,8 @@ def main():
     strip.set_xlim(0, T[-1]+.2)
     strip.set_ylim(0, 1)
     strip.set_yticks([])
-    strip.set_xlabel('시간 (s)  —  색: 회피 의도 / 초록: 주차 주행' if full else
-                     '시간 (s)  —  파랑: 회피 주행 / 안전 필터 개입: 주황 회피 우선, 보라 단기 안전 후보, 빨강 정지 / 초록: 주차 주행')
+    strip.set_xlabel('time (s)  -  colour: avoidance intent / green: parking mode' if full else
+                     'time (s)  -  blue: avoidance mode / safety filter: orange evade first, purple short-term safe, red stop / green: parking mode')
     cursor = strip.axvline(0, color='k', lw=2)
 
     def draw(k):
@@ -161,7 +161,7 @@ def main():
         for when, x, y in left:
             if 0. <= t-when <= LEFT_SECONDS:
                 ax.add_patch(plt.Circle((x, y), .4, fill=False, ec='#D62728', lw=1.4, ls='--', zorder=8))
-                ax.text(*label_at(x, y, -.5), '보행자 퇴장', color='#D62728', fontsize=8, ha=label_at.ha, va='center',
+                ax.text(*label_at(x, y, -.5), 'pedestrian left', color='#D62728', fontsize=8, ha=label_at.ha, va='center',
                         zorder=9, bbox=LABEL_BOX)
         ghosts = 0
         for w in steps['walkers'][k] if a.perceived else []:
@@ -175,7 +175,7 @@ def main():
                 if math.hypot(vx, vy) > .2:
                     ax.arrow(px, py, vx, vy, color='#FF7F0E', width=.06, zorder=6, alpha=style['alpha'])
                 if ghost:
-                    ax.text(*label_at(px, py, .5), '추적 잔상', color='#C05A00', fontsize=8, ha=label_at.ha, va='center',
+                    ax.text(*label_at(px, py, .5), 'held track', color='#C05A00', fontsize=8, ha=label_at.ha, va='center',
                             zorder=9, bbox=LABEL_BOX)
         # trail, forecast, car
         ax.plot(poses[:k+1, 0], poses[:k+1, 1], color='#555555', lw=1)
@@ -188,37 +188,37 @@ def main():
                              fc=COLOR[driver], ec='k', lw=1.2, alpha=.9, zorder=4))
         nose = to_world(pose, HALF_L, 0.)
         ax.plot([pose[0], nose[0]], [pose[1], nose[1]], 'k-', lw=2, zorder=5)
-        ax.set_title('%s  %s  (칸 %d)%s' % (meta['name'], meta.get('case'), meta['slot'], '\n'+a.note if a.note else ''), fontsize=11)
+        ax.set_title('%s  %s  (slot %d)%s' % (meta['name'], meta.get('case'), meta['slot'], '\n'+a.note if a.note else ''), fontsize=11)
         # side panel
         side.clear()
         side.axis('off')
         intent, teacher = flow_at(t)
         lines = [('t = %.1f s' % t, 14, 'k'),
-                 ('속도 %.1f km/h   %s' % (abs(q['speed'])*3.6, '후진' if q['reverse'] else '전진'), 11, 'k'),
-                 ('운전: %s' % ('회피 주행' if q['controller'] == 'flow' else '주차 주행'), 12, COLOR[driver]),
+                 ('speed %.1f km/h   %s' % (abs(q['speed'])*3.6, 'reverse' if q['reverse'] else 'forward'), 11, 'k'),
+                 ('driving: %s' % ('avoidance mode' if q['controller'] == 'flow' else 'parking mode'), 12, COLOR[driver]),
                  ('', 6, 'k')]
         if q['controller'] == 'flow' and not full:
-            lines += [('안전 필터 선택: %s' % HOW.get(q.get('how'), '-'), 12, COLOR[driver])]
+            lines += [('safety filter: %s' % HOW.get(q.get('how'), '-'), 12, COLOR[driver])]
         if q['controller'] == 'flow' and full and a.perceived:
-            lines += [('회피 의도: %s' % KOREAN.get(intent or '', '-'), 12, COLOR.get(intent, 'k')),
-                      ('안전 필터 선택: %s' % HOW.get(q.get('how'), '-'), 10, 'k'),
-                      ('(전문가 라벨, 참고용: %s)' % (teacher or '-'), 9, '#777777')]
+            lines += [('avoidance intent: %s' % NAME.get(intent or '', '-'), 12, COLOR.get(intent, 'k')),
+                      ('safety filter: %s' % HOW.get(q.get('how'), '-'), 10, 'k'),
+                      ('(expert label, for reference: %s)' % (teacher or '-'), 9, '#777777')]
         if a.perceived:
             gate = q.get('gate') or {}
             if gate.get('arbiter'):
-                lines += [('', 6, 'k'), ('충돌 위험 P(보행자) %.2f  P(장애물) %.2f' % tuple(gate['arbiter']), 10, 'k')]
-            people = '실제 보행자 %d명 · 인식 %d명' % (len(real), sum(1 for w in steps['walkers'][k] if w[4] > .5))
-            lines += [('', 6, 'k'), (people+(' (추적 잔상 %d)' % ghosts if ghosts else ''), 10, 'k')]
-            legend = [('파란 점: 카메라로 인식한 장애물', 9, '#1F77B4'),
-                      ('빨간 원: 실제 보행자 (점선: 장면을 떠난 자리)', 9, '#D62728'),
-                      ('주황 원·화살표: 추적기가 인식한 보행자·속도', 9, '#FF7F0E'),
-                      ('흐린 주황 점선 원: 실제 보행자 없는 추적 잔상', 9, '#C05A00'),
-                      ('갈색: 정적 장애물   회색: 주차 차량', 9, '#8C564B'), ('초록 점선: 목표 칸   검은 점선: 예상 경로', 9, '#2CA02C')]
+                lines += [('', 6, 'k'), ('conflict risk P(pedestrian) %.2f  P(obstacle) %.2f' % tuple(gate['arbiter']), 10, 'k')]
+            people = 'pedestrians: %d true, %d perceived' % (len(real), sum(1 for w in steps['walkers'][k] if w[4] > .5))
+            lines += [('', 6, 'k'), (people+(' (%d held tracks)' % ghosts if ghosts else ''), 10, 'k')]
+            legend = [('blue dots: obstacles seen by the cameras', 9, '#1F77B4'),
+                      ('red circle: true pedestrian (dashed: where one left)', 9, '#D62728'),
+                      ('orange circle, arrow: tracked pedestrian, velocity', 9, '#FF7F0E'),
+                      ('faint orange dashed: held track, no pedestrian', 9, '#C05A00'),
+                      ('brown: static obstacle   grey: parked car', 9, '#8C564B'), ('green dashed: goal slot   black dotted: forecast', 9, '#2CA02C')]
         else:
-            lines += [('', 6, 'k'), ('보행자 %d명' % len(real), 11, '#D62728')]
-            legend = [('빨간 원: 보행자 (점선: 장면을 떠난 자리)', 9, '#D62728'), ('회색 선: 차가 지나온 경로', 9, '#555555'),
-                      ('갈색: 정적 장애물   회색: 주차 차량', 9, '#8C564B'), ('초록 점선: 목표 칸', 9, '#2CA02C')]
-        lines += [('', 6, 'k'), ('범례', 10, 'k')]+legend
+            lines += [('', 6, 'k'), ('pedestrians: %d' % len(real), 11, '#D62728')]
+            legend = [('red circle: pedestrian (dashed: where one left)', 9, '#D62728'), ('grey line: the path of the car', 9, '#555555'),
+                      ('brown: static obstacle   grey: parked car', 9, '#8C564B'), ('green dashed: goal slot', 9, '#2CA02C')]
+        lines += [('', 6, 'k'), ('legend', 10, 'k')]+legend
         y = .98
         for text, size, color in lines:
             side.text(0, y, text, fontsize=size, color=color, va='top', transform=side.transAxes)

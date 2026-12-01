@@ -462,7 +462,7 @@ export CARLA_EGG=path/to/carla-0.9.11-py3.7-win-amd64.egg PY311=python PY37=pyth
 ```bash
 ./run_benchmark.sh runs/bench/same same 2000              # 96회, 날씨 same
 python tools/bench_summary.py runs/bench/same             # 성공률, 사례별 결과
-python tools/bench_gifs.py runs/bench/same runs/bench/gif --korean   # 에피소드마다 위에서 본 GIF
+python tools/bench_gifs.py runs/bench/same runs/bench/gif --named    # 에피소드마다 위에서 본 GIF
 ORACLE=1 ./run_benchmark.sh runs/oracle/same same 2000    # 전문가 주행: 모든 에피소드가 주차 가능한지 확인
 python tools/export_episodes.py runs/bench/same runs/bench/episodes.csv   # 에피소드별 결과 CSV
 ```
@@ -700,4 +700,4 @@ SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter/same same 2000   
 
 ### 96회 주행 영상
 
-[docs/benchmark_gifs/](docs/benchmark_gifs/README.md)에 96회 전부를 위에서 내려다본 GIF로 올려 두었습니다. 사례별로 묶었고, 파일 이름에 결과·사례·칸 번호가 들어 있습니다. 실제 주행 기록(`frames.json`)으로 그렸으며, `tools/bench_gifs.py`로 다시 만들 수 있습니다.
+[docs/benchmark_gifs/](docs/benchmark_gifs/README.md)에 96회 전부를 위에서 내려다본 GIF로 올려 두었습니다. 사례별로 묶었고, 파일 이름에 결과·사례·칸 번호가 들어 있습니다. 실제 주행 기록(`frames.json`)으로 그렸으며, `tools/bench_gifs.py --named`로 다시 만들 수 있습니다. 영상 안의 글자와 파일 이름은 영어입니다.
