@@ -21,6 +21,11 @@ from .models import CATEGORY_NAMES, MAX_SIZE, MOVABLE, OBSTACLE, PERSON, PERSON_
 from .tracker import Tracker
 
 LAYERS = ('vehicle', 'person', 'obstacle', 'unknown', 'future', 'target')
+TOUCH_GAP = .3              # OpenFrontend.touch: points this close join two boxes into one object
+NEIGHBOURS = np.array([[dx, dy] for dx in (-1, 0, 1) for dy in (-1, 0, 1)], np.int64)
+SEARCH_ANGLES = np.radians(np.arange(0, 90, 3))     # OpenFrontend.footprint: headings tried, every 3 degrees
+SEARCH_COS = np.array([np.cos(a) for a in SEARCH_ANGLES])   # one at a time, as the loop they replace did
+SEARCH_SIN = np.array([np.sin(a) for a in SEARCH_ANGLES])
 
 
 class Config:
@@ -47,6 +52,29 @@ class OpenFrontend:
         self.ground_sparse = [G.ground_depth(camera, self.cfg.unknown_stride) for camera in range(len(G.CAMERAS))]
         self.ego = G.ego_body()
         self.last_scales = None
+        # the depth network runs beside the detector, on its own CUDA stream: the same kernels on the same inputs,
+        # so the same depth, while the detector's CPU work (pre-processing, NMS) and its GPU work overlap it
+        from concurrent.futures import ThreadPoolExecutor
+        self.pool = ThreadPoolExecutor(1)
+        self.stream = None
+        try:
+            import torch
+            if torch.cuda.is_available():
+                self.stream = torch.cuda.Stream()
+        except ImportError:
+            pass
+
+    def run_depth(self, images):
+        """The depth maps [6, H, W] float32 and the seconds they took (in the pool's thread)."""
+        began = time.perf_counter()
+        if self.stream is None:
+            depth = self.depth(images)
+        else:
+            import torch
+            with torch.cuda.stream(self.stream):
+                depth = self.depth(images)
+            self.stream.synchronize()
+        return np.array(depth, np.float32), time.perf_counter()-began
 
     def reset(self):
         self.tracker.reset()
@@ -155,16 +183,15 @@ class OpenFrontend:
         edges away from the camera, so the hidden part lands behind what was seen."""
         prior_long, prior_short = PRIOR_SIZE[category]
         xy = np.asarray(xy, float)
-        best = (0., 0.)       # small things and single ground points keep the ego axes
-        for angle in np.radians(np.arange(0, 90, 3)) if len(xy) >= 3 and prior_long >= 1. else ():
-            c, s = np.cos(angle), np.sin(angle)
-            a, b = xy@np.array([c, s]), xy@np.array([-s, c])
-            da = np.minimum(a-a.min(), a.max()-a)
-            db = np.minimum(b-b.min(), b.max()-b)
-            cost = np.minimum(da, db).mean()
-            if angle == 0 or cost < best[0]:
-                best = (cost, angle)
-        angle = best[1]
+        angle = 0.            # small things and single ground points keep the ego axes
+        if len(xy) >= 3 and prior_long >= 1.:
+            # every angle at once; the projections are the same matrix-vector products a loop over the angles
+            # makes, so the costs are the same to the last bit and the first smallest wins as before
+            a = np.stack([xy@np.array([c, s]) for c, s in zip(SEARCH_COS, SEARCH_SIN)])
+            b = np.stack([xy@np.array([-s, c]) for c, s in zip(SEARCH_COS, SEARCH_SIN)])
+            da = np.minimum(a-a.min(1, keepdims=True), a.max(1, keepdims=True)-a)
+            db = np.minimum(b-b.min(1, keepdims=True), b.max(1, keepdims=True)-b)
+            angle = SEARCH_ANGLES[int(np.argmin(np.minimum(da, db).mean(1)))]
         units = [np.array([np.cos(angle), np.sin(angle)]), np.array([-np.sin(angle), np.cos(angle)])]
         # 2-98 % of the points along each axis: depth smear at object edges leaves stray points.
         coords = [np.clip(xy@unit, *np.percentile(xy@unit, (2, 98))) for unit in units]
@@ -211,27 +238,47 @@ class OpenFrontend:
     def merge(self, parts):
         """Boxes of two cameras showing the same thing become one object: same category, their points touch
         (0.3 m) and the joined footprint stays within the size cap. Repeats until nothing joins."""
+        # Every pass starts over from the first pair, as the joined object can now join others. A pair of objects
+        # that did not join keeps that verdict while neither changes, and each object's touch cells are made once:
+        # the same joins in the same order, without checking the same pairs again on every pass.
         objects = [self.fit([p]) for p in parts]
         groups = [[p] for p in parts]
+        keys = list(range(len(parts)))
+        made = len(parts)
+        cells, apart = {}, set()
+
+        def touch_cells(key, xy):
+            if key not in cells:
+                own = np.floor(xy/TOUCH_GAP).astype(np.int64)
+                near = own[:, None]+NEIGHBOURS
+                cells[key] = (set((own[:, 0]*100003+own[:, 1]).tolist()),
+                              set((near[..., 0]*100003+near[..., 1]).ravel().tolist()))
+            return cells[key]
+
         joined = True
         while joined:
             joined = False
             for i in range(len(objects)):
                 for j in range(i+1, len(objects)):
                     a, b = objects[i], objects[j]
-                    if a['category'] != b['category']:
+                    if a['category'] != b['category'] or (keys[i], keys[j]) in apart:
                         continue
                     near = (a['category'] != VEHICLE and
                             np.linalg.norm(a['centre']-b['centre']) < self.cfg.merge_distance[a['category']])
-                    if not (near or self.touch(a['xy'], b['xy'])):
+                    if not (near or not touch_cells(keys[i], a['xy'])[0].isdisjoint(touch_cells(keys[j], b['xy'])[1])):
+                        apart.add((keys[i], keys[j]))
                         continue
                     union = self.fit(groups[i]+groups[j])
                     cap = MAX_SIZE[a['category']]
                     if union['spread'][0] > cap[0]+.3 or union['spread'][1] > cap[1]+.3:
+                        apart.add((keys[i], keys[j]))
                         continue    # two neighbours, not one object
                     groups[i] += groups.pop(j)
                     objects.pop(j)
+                    keys.pop(j)
                     objects[i] = union
+                    keys[i] = made
+                    made += 1
                     joined = True
                     break
                 if joined:
@@ -273,10 +320,10 @@ class OpenFrontend:
         layers=False: only the objects and the depth (the evidence BEV draws its own layers)."""
         cfg = self.cfg
         timing, started = {}, time.perf_counter()
+        pending = self.pool.submit(self.run_depth, images)
         boxes = self.detector(images)
         timing['detect'] = time.perf_counter()-started
-        depth = np.array(self.depth(images), np.float32)
-        timing['depth'] = time.perf_counter()-started-timing['detect']
+        depth, timing['depth'] = pending.result()
         scales = None
         if cfg.scale_check:
             depth, scales = self.check_scale(depth, boxes)
