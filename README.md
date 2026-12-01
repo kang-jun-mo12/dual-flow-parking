@@ -24,7 +24,8 @@ DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을
 
 주차는 **주차 궤적 생성기**가, 회피는 **의도 조건부 회피 정책**이 맡습니다. 두 모델 모두 Flow 매칭 생성 모델입니다. 둘 중 누가 운전할지는 **경로 충돌 위험 예측기**의 예측과 **주행 모드 전환기**가 정합니다.
 
-![시스템 구조도](docs/architecture.svg)
+<p align="center"><img src="docs/figures/fig1_system_overview.png" width="100%" alt="DFP 시스템 구조도"></p>
+<p align="center">시스템 구조도. 한 결정 주기(0.2초)의 실제 데이터로 그렸습니다. 불꽃은 이 연구에서 학습한 모듈, 눈송이는 사전 학습 후 고정한 모듈, 톱니는 규칙·기하 모듈입니다.</p>
 
 ## 목차
 
@@ -52,6 +53,9 @@ DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을
 | 주차 차량 점유 지도 (Parked-Vehicle Occupancy Map) | 정적 점유, BEV 분할 | 주차장 전체의 주차 차량 지도 | 에피소드 동안 카메라로 본 주차 차량을 주차장 좌표에 쌓아 갑니다. 주차 궤적을 고를 때 씁니다. |
 | 통합 BEV 장면 표현 (Unified BEV Scene Representation) | 위의 결과, 목표 칸 | 판단 모듈의 공통 입력 | 정적 장애물, 보행자(위치·속도), 목표 칸을 한 장의 BEV로 그립니다. |
 
+<p align="center"><img src="docs/figures/fig2_bev_occupancy_motion_network.png" width="100%" alt="BEV 점유·움직임 추정 네트워크 구조"></p>
+<p align="center">BEV 점유·움직임 추정 네트워크. 보행자가 5 m 앞을 건너는 한 장면에서 이 네트워크의 실제 입력, 특징 맵, 출력을 그렸습니다. 특징 맵의 맨 앞 사각형은 주성분 3개로 칠한 그 단계의 특징 맵이고, 뒤에 겹친 판은 채널을 나타냅니다.</p>
+
 ### 2. 판단: 주차 궤적과 회피 동작
 
 **주차 궤적 생성기 (Parking Trajectory Generator)**
@@ -69,6 +73,9 @@ DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을
 - 그 3초 안에 보행자와 부딪힐 확률과 정적 장애물과 부딪힐 확률을 냅니다.
 - 시뮬레이터 정보로 계산한 기하 판정을 정답으로 학습했고, 주행 중에는 카메라로 만든 입력만 읽습니다.
 
+<p align="center"><img src="docs/figures/fig4_path_conflict_risk_predictor.png" width="100%" alt="경로 충돌 위험 예측기 구조"></p>
+<p align="center">경로 충돌 위험 예측기. 이 장면에서는 계획이 5 m 앞 보행자에게서 멀어지는 후진이라 충돌 위험이 없다고 예측합니다.</p>
+
 **의도 조건부 회피 정책 (Intent-Conditioned Avoidance Policy)**
 - 통합 BEV 장면 표현과 차량 상태를 읽고, 앞으로 0.8초의 조향·속도·기어를 0.2초 간격 4스텝으로 냅니다.
 - 먼저 회피 의도 8가지 중 하나를 고르고, 그 의도에 맞는 동작을 Flow 매칭으로 생성합니다.
@@ -76,6 +83,9 @@ DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을
 - 확률이 높은 의도 두 개에서 4개씩, 후보 동작 8개를 냅니다.
 - 의도를 먼저 정하는 이유는 왼쪽 회피와 오른쪽 회피가 섞여 가운데로 가 버리는 것을 막기 위해서입니다.
 - 제어가 0.2초 늦게 반영되는 것을 고려해, 0.2초 뒤의 상태를 기준으로 결정합니다.
+
+<p align="center"><img src="docs/figures/fig5_avoidance_policy.png" width="100%" alt="의도 조건부 회피 정책 구조"></p>
+<p align="center">의도 조건부 회피 정책. 두 동작 사이에서 망설이는 장면입니다. 확률이 높은 두 의도(후진하며 왼쪽, 전진하며 왼쪽)에서 후보를 4개씩 냅니다.</p>
 
 ### 3. 실행: 누가 운전할지 정하고 차를 움직이기
 
@@ -164,6 +174,9 @@ BEV 조건 인코더 → 문맥 쿼리 24개 (192차원)
                                 ▼
 후륜축 기준으로 곡률을 길이에 따라 적분 → 구간마다 64점, 최대 두 구간의 경로와 속도
 ```
+
+<p align="center"><img src="docs/figures/fig3_parking_trajectory_generator.png" width="100%" alt="주차 궤적 생성기 구조"></p>
+<p align="center">주차 궤적 생성기. 시스템 구조도와 같은 결정 단계의 실제 데이터입니다. 오른쪽은 DDP 분할 위에 그린 후보 8개이고, 굵은 선이 선택된 궤적입니다.</p>
 
 | 부분 | 내용 |
 |---|---|
