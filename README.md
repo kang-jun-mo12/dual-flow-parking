@@ -350,10 +350,10 @@ CARLA_EGG=... python structure_flow/benchmark.py --out bench/same --weather same
 ### 준비
 
 1. **CARLA 0.9.11**을 받아 서버를 켭니다([CARLA 릴리스](https://github.com/carla-simulator/carla/releases/tag/0.9.11)).
-2. **BEV 시맨틱 분할기 가중치**(DDP 앞단, 434 MB)를 받습니다. git 파일 크기 한도를 넘어서 [Release v1.0](https://github.com/kang-jun-mo12/flow-parking-system/releases/tag/v1.0)에 있습니다. SHA-256은 `556bab3150757fe01c11f2d4cf0030183620727f545a1c2386cbfcc4738dfdd5`입니다.
+2. **BEV 시맨틱 분할기 가중치**(DDP 앞단, 434 MB)를 받습니다. git 파일 크기 한도를 넘어서 [Release v1.0](https://github.com/kang-jun-mo12/dual-flow-parking/releases/tag/v1.0)에 있습니다. SHA-256은 `556bab3150757fe01c11f2d4cf0030183620727f545a1c2386cbfcc4738dfdd5`입니다.
 
    ```bash
-   curl -L -o weights/ddp_frontend.pt https://github.com/kang-jun-mo12/flow-parking-system/releases/download/v1.0/ddp_frontend.pt
+   curl -L -o weights/ddp_frontend.pt https://github.com/kang-jun-mo12/dual-flow-parking/releases/download/v1.0/ddp_frontend.pt
    ```
 
 3. **Python 환경 두 개**를 준비합니다. 모델 프로세스는 Python 3.11(`requirements.txt`), CARLA 클라이언트는 Python 3.7(numpy, pillow)입니다. CARLA 0.9.11의 egg가 Python 3.7 전용이기 때문입니다.
