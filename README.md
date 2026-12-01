@@ -33,7 +33,7 @@ DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을
 2. [주차 궤적 생성기](#주차-궤적-생성기): 모델 구성, 라벨, 학습, 장애물 없는 DDP 벤치마크 결과(OpenGL), DDP·CAA-Policy 공개 체크포인트 직접 측정, Flow 적분 스텝·재계획 간격
 3. [구현](#구현): 파일, 가중치, 학습 방법
 4. [실행](#실행)
-5. [장애물 확장 DDP 주차 벤치마크](#장애물-확장-ddp-주차-벤치마크): 구성과 결과, 구성 요소 비교, 단일 모델과의 비교, 96개 에피소드 영상
+5. [장애물 확장 DDP 주차 벤치마크](#장애물-확장-ddp-주차-벤치마크): 구성과 결과, 시드 반복, 구성 요소 비교, 단일 모델과의 비교, 96개 에피소드 영상
 
 ## 시스템 구조
 
@@ -587,6 +587,31 @@ SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter/same same 2000   
 - **벤치마크의 단순화**: 보행자는 차에 반응하지 않습니다. 차에 반응해 멈추거나 비키는 보행자는 앞으로 다룰 과제입니다.
 - **이전 규칙의 결과**: 보행자가 직선 끝에서 사라지던 이전 규칙에서는 Same 94/96, Mild 92/96, Large 93/96(합계 279/288, 96.9%)이었습니다. 그때 실패 9회는 모두 서 있는 차에 보행자가 닿은 충돌이었고, 그중 6회가 후방 접근 보행자였습니다.
 
+### 시드 반복
+
+회피 정책의 샘플링 시드(Flow 노이즈)만 바꿔 같은 벤치마크를 두 번 더 쟀습니다. 장면(보행자·장애물 배치, 주차 차량)과 모델은 그대로이고, 위 결과가 시드 0입니다.
+
+| 날씨 | 시드 0 | 시드 1 | 시드 2 | 평균 ± 표준편차 |
+|---|---|---|---|---|
+| Same | 96/96 | 95/96 | 95/96 | 95.3 ± 0.6 (99.3%) |
+| Mild | 94/96 | 95/96 | 93/96 | 94.0 ± 1.0 (97.9%) |
+| Large | 95/96 | 94/96 | 94/96 | 94.3 ± 0.6 (98.3%) |
+| **전체** | 285/288 | 284/288 | 282/288 | **851/864 (98.5%)** |
+
+| 지표 (시드 3개 평균) | Same | Mild | Large |
+|---|---|---|---|
+| 평균 주차 시간 (성공) | 35.8 s | 35.9 s | 35.5 s |
+| 목표 위치 오차 평균 | 0.33 m | 0.32 m | 0.33 m |
+| 방향 오차 평균 | 0.57° | 0.61° | 0.65° |
+
+864회 중 실패 13회의 내용입니다.
+- **보행자 충돌 6회**: 측면 통과 보행자 4회, 후방 접근 보행자 2회(Mild n4, 시드 0·2)입니다. 측면 통과 4회 중 3회(Mild 시드 2, Large 시드 1·2의 n25)는 차가 서 있을 때 옆을 지나던 보행자가 차에 닿은 충돌입니다.
+- **장애물 충돌 4회**: Large n54의 라바콘(시드 0·1·2 모두)과 Same 시드 2 n5의 우체통입니다. Large n54는 시드를 바꿔도 매번 실패해, 샘플링이 아니라 Large 날씨에서 출발점 바로 앞 라바콘을 인식하는 데 한계가 있는 것으로 봅니다. 같은 칸을 Same·Mild에서는 모든 시드에서 주차했습니다.
+- **주차 차량 충돌 1회**: Mild 시드 2 n75(정면 접근 보행자)입니다.
+- **정체·시간 초과 2회**: Mild 시드 0 n78(정체), Mild 시드 1 n13(정면 접근 보행자, 90초 시간 초과)입니다.
+
+구성 요소 비교와 단일 모델 비교의 시드 반복은 측정 중입니다.
+
 ### 구성 요소 비교 (Same 96회)
 
 모듈을 하나씩 빼거나 바꿔서 같은 벤치마크(Same 96회)로 쟀습니다.
@@ -653,13 +678,16 @@ SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter/same same 2000   
 
 ### 측정 기록
 
-위 결과의 측정 9개를 모두 [results/obstacle_benchmark/](results/obstacle_benchmark/)에 올려 두었습니다.
+위 결과의 측정 15개를 모두 [results/obstacle_benchmark/](results/obstacle_benchmark/)에 올려 두었습니다.
 
 | 측정 | 에피소드별 결과 | 전체 기록 |
 |---|---|---|
 | 이 시스템, Same | `final_system_same.csv` | `raw/final_system_same.tar.gz` |
 | 이 시스템, Mild | `final_system_mild.csv` | `raw/final_system_mild.tar.gz` |
 | 이 시스템, Large | `final_system_large.csv` | `raw/final_system_large.tar.gz` |
+| 이 시스템, Same, 시드 1 · 2 | `final_system_same_seed1.csv` · `_seed2.csv` | `raw/final_system_same_seed1.tar.gz` · `_seed2.tar.gz` |
+| 이 시스템, Mild, 시드 1 · 2 | `final_system_mild_seed1.csv` · `_seed2.csv` | `raw/final_system_mild_seed1.tar.gz` · `_seed2.tar.gz` |
+| 이 시스템, Large, 시드 1 · 2 | `final_system_large_seed1.csv` · `_seed2.csv` | `raw/final_system_large_seed1.tar.gz` · `_seed2.tar.gz` |
 | 위험 예측기 대신 규칙 판정 | `rule_risk_same.csv` | `raw/rule_risk_same.tar.gz` |
 | 안전 필터 단기 검사만 | `filter_short_check_same.csv` | `raw/filter_short_check_same.tar.gz` |
 | 안전 필터 없음 | `no_safety_filter_same.csv` | `raw/no_safety_filter_same.tar.gz` |
@@ -668,7 +696,7 @@ SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter/same same 2000   
 | 주차·회피를 한 모델로 | `single_model_same.csv` | `raw/single_model_same.tar.gz` |
 
 - **에피소드별 결과 (CSV)**: 96회 각각의 사례, 결과, 주차 시간, 위치·방향 오차, 충돌 상대, 충돌 때 차가 서 있었는지, 회피 정책이 운전한 비율, 보행자와의 최소 거리입니다. `tools/export_episodes.py`로 만들었습니다.
-- **전체 기록 (tar.gz)**: 에피소드마다 `meta.json`(장면, 결과, 보행자 경로), `frames.json`(0.1초마다 차·보행자 위치와 속도, 누가 운전했는지, 넘겨주기 판단), `plans.npz`(주차 궤적 생성기의 계획), `measurements/`(DDP 형식 프레임 기록)와 측정 로그입니다. 카메라 영상은 넣지 않았습니다. 풀면 `same/`(또는 `mild/`, `large/`) 폴더가 나오고, `tools/bench_summary.py`와 `tools/bench_gifs.py`를 그대로 쓸 수 있습니다.
+- **전체 기록 (tar.gz)**: 에피소드마다 `meta.json`(장면, 결과, 보행자 경로), `frames.json`(0.1초마다 차·보행자 위치와 속도, 누가 운전했는지, 넘겨주기 판단), `plans.npz`(주차 궤적 생성기의 계획), `measurements/`(DDP 형식 프레임 기록)와 측정 로그입니다. 카메라 영상은 넣지 않았습니다. 풀면 `same/`(또는 `mild/`, `large/`, 시드 반복은 `same_seed1/` 같은 이름) 폴더가 나오고, `tools/bench_summary.py`와 `tools/bench_gifs.py`를 그대로 쓸 수 있습니다.
 
 ### 96회 주행 영상
 
