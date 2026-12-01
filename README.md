@@ -1,4 +1,6 @@
-# Flow Parking System
+# DFP (Dual-Flow Parking)
+
+**DFP: A Dual Flow-Matching Framework with Learned Risk-Aware Mode Switching for Vision-Based Autonomous Parking among Pedestrians and Obstacles**
 
 <p align="center"><img src="docs/demo/carla_obstacle.gif" width="880" alt="CARLA 주행: 정적 장애물 + 횡단 보행자"></p>
 
@@ -18,7 +20,7 @@
 
 <p align="center">왼쪽은 차를 위에서 따라가며 본 CARLA 화면이고(시각화용), 오른쪽은 시스템의 입력인 카메라 6장입니다. 위쪽 표시는 지금 누가 운전하는지(파랑: 회피 주행, 초록: 주차 주행)를 보여 줍니다.</p>
 
-CARLA 주차장에서 보행자와 정적 장애물을 피하면서 목표 칸에 후진 주차하는 시스템입니다. 입력은 차 둘레의 카메라 6대와 차량 상태뿐이고, 주행 중에는 경로 최적화기나 탐색(A* 등)을 쓰지 않습니다.
+DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을 피하면서 목표 칸에 후진 주차하는 시스템입니다. 입력은 차 둘레의 카메라 6대와 차량 상태뿐이고, 주행 중에는 경로 최적화기나 탐색(A* 등)을 쓰지 않습니다.
 
 주차는 **주차 궤적 생성기**가, 회피는 **의도 조건부 회피 정책**이 맡습니다. 두 모델 모두 Flow 매칭 생성 모델입니다. 둘 중 누가 운전할지는 **경로 충돌 위험 예측기**의 예측과 **주행 모드 전환기**가 정합니다.
 
