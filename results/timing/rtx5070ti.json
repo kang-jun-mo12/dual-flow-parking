@@ -1,0 +1,141 @@
+{
+ "gpu": "NVIDIA GeForce RTX 5070 Ti",
+ "torch": "2.11.0+cu128",
+ "episode": "ep00003_s21_0_a1",
+ "decision_steps": 156,
+ "warmup": 10,
+ "decision": {
+  "evidence": {
+   "n": 156,
+   "mean": 170.4,
+   "median": 169.8,
+   "p95": 207.0,
+   "max": 227.0
+  },
+  "detect": {
+   "n": 156,
+   "mean": 33.1,
+   "median": 32.7,
+   "p95": 36.2,
+   "max": 57.2
+  },
+  "depth": {
+   "n": 156,
+   "mean": 52.8,
+   "median": 52.4,
+   "p95": 57.2,
+   "max": 60.5
+  },
+  "open_frontend": {
+   "n": 156,
+   "mean": 166.1,
+   "median": 165.9,
+   "p95": 202.6,
+   "max": 223.0
+  },
+  "ddp": {
+   "n": 156,
+   "mean": 39.8,
+   "median": 39.9,
+   "p95": 44.0,
+   "max": 66.9
+  },
+  "refiner_people": {
+   "n": 156,
+   "mean": 11.5,
+   "median": 11.3,
+   "p95": 13.6,
+   "max": 21.5
+  },
+  "arbiter": {
+   "n": 156,
+   "mean": 9.5,
+   "median": 9.5,
+   "p95": 11.3,
+   "max": 17.0
+  },
+  "flow_candidates": {
+   "n": 156,
+   "mean": 19.0,
+   "median": 18.7,
+   "p95": 22.1,
+   "max": 27.1
+  },
+  "safety_filter": {
+   "n": 156,
+   "mean": 8.0,
+   "median": 0.6,
+   "p95": 51.5,
+   "max": 54.6
+  }
+ },
+ "decision_total": {
+  "n": 156,
+  "mean": 218.4,
+  "median": 217.6,
+  "p95": 253.8,
+  "max": 264.9
+ },
+ "plan": {
+  "8": {
+   "ddp": {
+    "n": 40,
+    "mean": 41.3,
+    "median": 41.1,
+    "p95": 42.7,
+    "max": 42.9
+   },
+   "sample": {
+    "n": 40,
+    "mean": 46.1,
+    "median": 45.7,
+    "p95": 49.8,
+    "max": 51.3
+   },
+   "decode": {
+    "n": 40,
+    "mean": 2.7,
+    "median": 2.4,
+    "p95": 3.5,
+    "max": 3.7
+   },
+   "all": {
+    "n": 40,
+    "mean": 90.1,
+    "median": 89.5,
+    "p95": 94.8,
+    "max": 95.9
+   }
+  },
+  "4": {
+   "ddp": {
+    "n": 40,
+    "mean": 41.0,
+    "median": 41.0,
+    "p95": 42.5,
+    "max": 43.4
+   },
+   "sample": {
+    "n": 40,
+    "mean": 24.4,
+    "median": 24.2,
+    "p95": 27.8,
+    "max": 30.5
+   },
+   "decode": {
+    "n": 40,
+    "mean": 2.7,
+    "median": 2.5,
+    "p95": 3.7,
+    "max": 4.4
+   },
+   "all": {
+    "n": 40,
+    "mean": 68.1,
+    "median": 68.1,
+    "p95": 73.4,
+    "max": 74.0
+   }
+  }
+ }
+}
