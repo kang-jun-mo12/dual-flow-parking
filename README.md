@@ -45,7 +45,7 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 
 The ablation was run in the Same weather with the same three seeds. Without the avoidance policy (parking trajectory generator only) the success rate drops to 22.2%, and a single model trained for both parking and avoidance reaches 18.8%. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the full comparison.
 
-In these runs the system reads the ego pose from the simulator. With the pose estimated instead by wheel odometry and a yaw-rate sensor at calibrated-sensor noise, the full system parks 93/96 (Same, seed 0). The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
+In these runs the system reads the ego pose from the simulator. With the pose estimated instead by wheel odometry and a yaw-rate sensor at calibrated-sensor noise, the full system parks 281/288 (97.6%; Same, three seeds), against 286/288 with the simulator pose. The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
 
 ## Overview
 
