@@ -74,7 +74,7 @@ SYSTEM_ARGS="--evade 0" ./run_benchmark.sh runs/abl_short/same same 2000        
 SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter/same same 2000        # 안전 필터 없음
 ```
 
-자차 위치를 오도메트리로 추정하는 실험은 `ODOMETRY`로 켭니다. 값은 `바퀴 거리 스케일 오차(비율),요 레이트 바이어스(°/s),요 레이트 잡음(°/s, 1σ),바퀴 속도 잡음(비율, 1σ)`이고, 스케일 오차와 바이어스의 부호는 에피소드마다 무작위로 정합니다. `frames.json`의 `est`에 추정 자세가, `meta.json`의 `odometry`에 설정과 뽑힌 오차가 남습니다.
+자차 위치를 odometry로 추정하는 실험은 `ODOMETRY`로 켭니다. 값은 `바퀴 거리 스케일 오차(비율),요 레이트 바이어스(°/s),요 레이트 잡음(°/s, 1σ),바퀴 속도 잡음(비율, 1σ)`이고, 스케일 오차와 바이어스의 부호는 에피소드마다 무작위로 정합니다. `frames.json`의 `est`에 추정 자세가, `meta.json`의 `odometry`에 설정과 뽑힌 오차가 남습니다.
 
 ```bash
 ODOMETRY=0.01,0.05,0.1,0.01 ./run_benchmark.sh runs/odo_calibrated/same same 2000   # 보정 센서
