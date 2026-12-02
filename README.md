@@ -32,8 +32,10 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 |---|---|---|---|
 | **DFP parking trajectory generator** | **1.000** | **0.997** | **1.000** |
 | DDP public checkpoint (our run, DDP evaluator) | 0.883 | 0.914 | 0.917 |
-| CAA-Policy public checkpoint (DDP paper, Table II) | 0.86 | 0.39 | 0.32 |
+| CAA-Policy public checkpoint (our run, CAA evaluator) | 0.867 | 0.39† | 0.32† |
 | E2E Parking public checkpoint (our run) | 0.740 | 0.003 | 0.000 |
+
+† From the DDP paper, Table II; the CAA evaluator runs a single fixed weather, which we measured (the paper reports 0.86 there).
 
 **DDP parking benchmark with pedestrians and obstacles.** Our extension of the same evaluation with six pedestrian and static-obstacle cases, driven by the full system. 96 episodes per weather, repeated with three sampling seeds of the avoidance policy (288 per weather).
 
