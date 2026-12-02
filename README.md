@@ -45,9 +45,11 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 
 The ablation was run in the Same weather with the same three seeds. Without the avoidance policy (parking trajectory generator only) the success rate drops to 22.2%, and a single model trained for both parking and avoidance reaches 18.8%. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the full comparison.
 
+In these runs the system reads the ego pose from the simulator. With the pose estimated instead by wheel odometry and a yaw-rate sensor at calibrated-sensor noise, the full system parks 93/96 (Same, seed 0). The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
+
 ## Overview
 
-DFP parks a car in reverse into a goal slot in a CARLA parking lot while avoiding pedestrians and static obstacles. Its inputs are six surround-view cameras and the vehicle state; no path optimiser or search (such as A*) runs while driving.
+DFP parks a car in reverse into a goal slot in a CARLA parking lot while avoiding pedestrians and static obstacles. Its inputs are six surround-view cameras and the vehicle state (pose and speed, read from the simulator or estimated by odometry); no path optimiser or search (such as A*) runs while driving.
 
 Parking is handled by the **parking trajectory generator** and avoidance by the **intent-conditioned avoidance policy**; both are flow-matching generative models. The **path conflict risk predictor** estimates whether the current parking path will be blocked, and the **driving mode switcher** uses that estimate to decide which of the two drives.
 
@@ -79,7 +81,7 @@ The detailed documents are written in Korean.
 |---|---|
 | [Architecture and modules](docs/architecture.md) | Every module, the internal architecture of the four trained models, labels and training, the decision cycle, run time |
 | [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
-| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, raw records |
+| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, robustness to ego pose error, raw records |
 | [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
 | [Benchmark GIFs](docs/benchmark_gifs/README.md) | All 96 episodes (Same, seed 0) from above |
 | [Experiment notes](docs/experiments/) | DDP and CAA-Policy checkpoint evaluations, Euler and replanning sweep |

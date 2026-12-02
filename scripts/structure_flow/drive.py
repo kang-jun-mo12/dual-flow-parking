@@ -77,6 +77,43 @@ TOP_WIDTH = float(os.environ.get('TOP_VIEW_WIDTH', '20') or 20)
 if TOP_WIDTH != 20.:
     TOP_SIZE = (max(500, int(round(50*TOP_WIDTH))), max(800, int(round(80*TOP_WIDTH))))
 TOP_FOV = 2*math.degrees(math.atan(TOP_WIDTH/2/TOP_HEIGHT))
+# ODOMETRY (robustness to localisation error): the system gets the ego pose from wheel odometry and a yaw-rate sensor,
+# integrated from the start pose - the goal is known relative to the start once, the simulator's pose never again.
+# The simulator's pose stays for the scene, the outcome and the log. ODOMETRY=scale,bias,gyro_sd,speed_sd: wheel speed
+# scale error (fraction, sign drawn per episode), yaw-rate bias (deg/s, sign drawn per episode), yaw-rate noise (deg/s
+# per tick), wheel speed noise (fraction per tick). ODOMETRY=0: the integration alone, no sensor error.
+ODOMETRY = os.environ.get('ODOMETRY', '')
+
+
+class Odometry:
+    """Rear-wheel odometry: the rear axle moves along the heading (no slip), by the travel its wheels measure; the
+    centre follows REAR_OFFSET ahead of it. (Moving the centre along the heading drifts ~2 m an episode in the turns.)"""
+    def __init__(self, spec, seed):
+        self.scale, self.bias, self.gyro_sd, self.speed_sd = [float(v) for v in (spec.split(',')+['0']*4)[:4]]
+        self.rng = random.Random(seed)
+        self.k = 1.+self.scale*self.rng.choice((-1., 1.))
+        self.b = math.radians(self.bias)*self.rng.choice((-1., 1.))
+        self.rear = self.yaw = self.last = None      # estimate: rear axle (x, y), yaw (rad); last true rear and yaw
+
+    def step(self, rear, speed, dt):
+        """rear = the true [x, y, yaw rad] of the rear axle. The estimated centre (x, y, yaw deg) and wheel speed after
+        one tick; the first call starts from the true pose."""
+        if self.rear is None:
+            self.rear, self.yaw, self.last = [rear[0], rear[1]], rear[2], list(rear)
+        else:
+            dyaw = (rear[2]-self.last[2]+math.pi) % (2*math.pi)-math.pi
+            mid = self.last[2]+.5*dyaw
+            travel = (rear[0]-self.last[0])*math.cos(mid)+(rear[1]-self.last[1])*math.sin(mid)   # perfect encoders ...
+            self.last = list(rear)
+            noise = 1.+self.rng.gauss(0., self.speed_sd)
+            travel *= self.k*noise                                                                # ... scale, noise
+            rate = dyaw/dt+self.b+self.rng.gauss(0., math.radians(self.gyro_sd))                 # yaw-rate sensor
+            heading = self.yaw+.5*rate*dt
+            self.rear = [self.rear[0]+travel*math.cos(heading), self.rear[1]+travel*math.sin(heading)]
+            self.yaw += rate*dt
+            speed = speed*self.k*noise
+        centre = (self.rear[0]+REAR_OFFSET*math.cos(self.yaw), self.rear[1]+REAR_OFFSET*math.sin(self.yaw))
+        return (centre[0], centre[1], math.degrees(self.yaw)), speed
 
 
 def schedule(n, slots):
@@ -427,6 +464,7 @@ class Collector:
         teacher_seconds = tick_seconds = perceive_seconds = 0.
         limit = EPISODE_LIMIT
         moved_at, moved_from = 0., None      # abort an episode where the car has not moved 1 m in STUCK_SECONDS
+        odo = Odometry(ODOMETRY, '%s/%s' % (name, ODOMETRY)) if ODOMETRY else None
         timing['spawn'] = time.time()-began-timing['setup']
         while True:
             t0 = time.time()
@@ -449,6 +487,14 @@ class Collector:
                     del self.collisions[:]
                 continue
             t = step/FPS
+            if odo is not None:
+                (ex, ey, eyaw), s_speed = odo.step(rear, speed, 1./FPS)
+                s_transform = carla.Transform(carla.Location(x=ex, y=ey, z=transform.location.z),
+                                              carla.Rotation(pitch=transform.rotation.pitch, yaw=eyaw, roll=transform.rotation.roll))
+                s_yaw, s_centre = math.radians(eyaw), (ex, ey)
+                s_rear = [ex-REAR_OFFSET*math.cos(s_yaw), ey-REAR_OFFSET*math.sin(s_yaw), s_yaw]
+            else:
+                s_transform, s_yaw, s_centre, s_rear, s_speed = transform, yaw, centre, rear, speed
             if hard:
                 walker_now = hard.step(t, self.ego, bool(applied.reverse))
             else:
@@ -457,16 +503,16 @@ class Collector:
                 self.show(transform, walkers, goal, flowing)
             if flow and flow.perceives and done_at is None and step % supervisor.DECISION_TICKS == 0:
                 # the perception in the loop: the cameras of every decision step, whoever drives
-                perceive_seconds += flow.perceive(t, transform, np.stack(
+                perceive_seconds += flow.perceive(t, s_transform, np.stack(
                     [np.frombuffer(images[cam].raw_data, np.uint8).reshape(300, 400, 4)[:, :, 2::-1] for cam in CAMERAS]),
-                    tracker, speed, applied)
-            if flow and step == 0 and not supervisor.SWITCH_ARBITER and not flow.competent(transform):
+                    tracker, s_speed, applied)
+            if flow and step == 0 and not supervisor.SWITCH_ARBITER and not flow.competent(s_transform):
                 flow.restage = True       # a start the parking model was not made for: the Flow lines the car up first
             if flow and done_at is None and step % supervisor.DECISION_TICKS == 0:
                 # the Flow runtime's hand-over: the gate on the teacher's plan; the Flow drives while it holds,
                 # the teacher plans again from where the car is once it lets go
                 was = flowing
-                flowing = flow.update(t, transform, speed, applied, walkers, tracker, track_steer,
+                flowing = flow.update(t, s_transform, s_speed, applied, walkers, tracker, track_steer,
                                       futures=hard.futures(transform) if isinstance(hard, (scenes.NonYieldingWalkers, scenes.ParkingScenesWalker)) else None)
                 if flowing:
                     handed_at = None
@@ -485,14 +531,15 @@ class Collector:
                 replan_now = replan_now and shadow
                 t1 = time.time()
                 # the cameras and what the planner reads (the benchmark's state: goal in the vehicle frame from the
-                # true pose, signed speed, applied steer and gear); the teacher plans from the model's output
-                c, s = math.cos(yaw), math.sin(yaw)
-                dx, dy = goal[0]-centre[0], goal[1]-centre[1]
-                model_state = dict(target=[dx*c+dy*s, -dx*s+dy*c, (math.degrees(goal[2])-transform.rotation.yaw+180.) % 360.-180.],
-                                   speed=speed, steer=applied.steer, reverse=bool(applied.reverse))
+                # true pose, or the odometry estimate under ODOMETRY; signed speed, applied steer and gear); the teacher plans
+                # from the model's output
+                c, s = math.cos(s_yaw), math.sin(s_yaw)
+                dx, dy = goal[0]-s_centre[0], goal[1]-s_centre[1]
+                model_state = dict(target=[dx*c+dy*s, -dx*s+dy*c, (math.degrees(goal[2])-s_transform.rotation.yaw+180.) % 360.-180.],
+                                   speed=s_speed, steer=applied.steer, reverse=bool(applied.reverse))
                 cameras = np.stack([np.frombuffer(images[cam].raw_data, np.uint8).reshape(300, 400, 4)[:, :, 2::-1]
                                     for cam in CAMERAS])
-                message = dict(type='state', rear=rear, speed=speed, t=t, images=True, model_state=model_state, shadow=shadow)
+                message = dict(type='state', rear=s_rear, speed=s_speed, t=t, images=True, model_state=model_state, shadow=shadow)
                 if flow and flow.map is not None and not args.truth_plan:
                     message['map'] = base64.b64encode(flow.map).decode()       # the parked cars as the cameras have shown them
                 elif scene == 'teacher':
@@ -503,11 +550,11 @@ class Collector:
                     shadows += 1
                     if supervisor.HANDOVER_PLAN:
                         offered = not (reply['done'] or reply['hold'] or reply.get('lost'))
-                        flow.note_offer(t, offered, transform, speed)
+                        flow.note_offer(t, offered, s_transform, s_speed)
                         # the plan offered is the tracker's from now: the arbiter judges its way, and it is the one
                         # driven once the parking model gets the car
                         if offered:
-                            tracker.set_path(np.array(rear), reply['rows'])
+                            tracker.set_path(np.array(s_rear), reply['rows'])
                             offer_source = reply.get('source')
                         else:
                             tracker.clear()
@@ -516,14 +563,14 @@ class Collector:
                     plan_seconds.append(time.time()-t1)
                     plans += 1
                     delay = 0 if not (flow and flow.late) else min(PLAN_TICKS_MAX, max(PLAN_TICKS, int(math.ceil(plan_seconds[-1]*FPS))))
-                    coming = (step+delay, reply, np.array(rear))
+                    coming = (step+delay, reply, np.array(s_rear))
             if coming is not None and (flowing or done_at is not None):
                 coming = None           # the Flow has the car: the plan is out of date
             if coming is not None and step >= coming[0]:
                 reply, planned_from = coming[1:]
                 coming = None
                 if (flow and FORCE_REFUSE and handed and not forced and not (reply['done'] or reply['hold'] or reply.get('lost'))
-                        and flow.staged(transform) and random.random() < FORCE_REFUSE):
+                        and flow.staged(s_transform) and random.random() < FORCE_REFUSE):
                     reply, forced = dict(reply, lost=True, tries=2, forced=True), True
                 handed = False
                 if reply['done']:
@@ -537,7 +584,7 @@ class Collector:
                         if reply.get('tries', 2) >= 2:      # asked once more first (retry_at below), then back to the
                             flow.given = False              # Flow, the parking model asked on (no `refused` yet)
                     elif flow:
-                        flow.note_refused(transform, real=not reply.get('forced'))
+                        flow.note_refused(s_transform, real=not reply.get('forced'))
                     if flow and reply.get('tries', 2) >= 2:
                         flow.restage = True
                     else:
@@ -555,10 +602,10 @@ class Collector:
             if done_at is not None:
                 control = carla.VehicleControl(brake=1., reverse=True, manual_gear_shift=True, gear=-1)
             elif flowing:
-                control = flow.control(carla, flow_speed, speed)
+                control = flow.control(carla, flow_speed, s_speed)
                 flow_ticks += 1
             else:
-                control = tracker.control(np.array(rear), abs(speed))
+                control = tracker.control(np.array(s_rear), abs(s_speed))
                 track_steer = control.steer
             self.ego.apply_control(control)
             if step % 3 == 0:
@@ -571,6 +618,7 @@ class Collector:
                 futures.append(self.pool.submit(save_json, measurement(transform, velocity, applied, images['imu'], images['gnss']),
                                                 os.path.join(folder, 'measurements', '%04d.json' % index)))
                 frames.append(dict(index=index, t=round(t, 3), x=transform.location.x, y=transform.location.y,
+                                   est=[round(s_centre[0], 3), round(s_centre[1], 3), round(s_transform.rotation.yaw, 2)] if odo else None,
                                    z=transform.location.z, yaw=transform.rotation.yaw, pitch=transform.rotation.pitch,
                                    roll=transform.rotation.roll, vx=velocity.x, vy=velocity.y, speed=speed,
                                    steer=control.steer, throttle=control.throttle, brake=control.brake,
@@ -608,6 +656,7 @@ class Collector:
         transform = self.ego.get_transform()
         error = dict(x=transform.location.x-goal[0], y=transform.location.y-goal[1],
                      yaw=(transform.rotation.yaw-math.degrees(goal[2])+180.) % 360.-180.)
+        meta.update(odometry=dict(spec=ODOMETRY, scale=odo.k-1., bias_dps=math.degrees(odo.b)) if odo else None)
         meta.update(result=dict(outcome=outcome, time=done_at, sim_seconds=round(step/FPS, 2), collisions=sorted(set(self.collisions)),
                                 final_error=error, frames=len(frames), plans=plans,
                                 sources={k: sources.count(k) for k in set(sources)},
