@@ -53,7 +53,7 @@ DFP parks a car in reverse into a goal slot in a CARLA parking lot while avoidin
 
 Parking is handled by the **parking trajectory generator** and avoidance by the **intent-conditioned avoidance policy**; both are flow-matching generative models. The **path conflict risk predictor** estimates whether the current parking path will be blocked, and the **driving mode switcher** uses that estimate to decide which of the two drives.
 
-<p align="center"><img src="docs/figures/fig1_system_overview.png" width="100%" alt="DFP system overview"></p>
+<p align="center"><img src="docs/figures/system_overview.png" width="100%" alt="DFP system overview"></p>
 <p align="center">System overview, drawn from the real data of one decision step (0.2 s). Flame: trained in this work; snowflake: pretrained and frozen; gear: rule or geometry.</p>
 
 | Stage | Module | Role |

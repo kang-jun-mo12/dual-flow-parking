@@ -53,7 +53,7 @@ DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을
 
 주차는 **주차 궤적 생성기**가, 회피는 **의도 조건부 회피 정책**이 맡으며, 두 모델 모두 Flow 매칭 생성 모델입니다. **경로 충돌 위험 예측기**가 지금의 주차 경로가 막힐지를 예측하고, **주행 모드 전환기**가 그 예측을 받아 어느 쪽이 운전할지 정합니다.
 
-<p align="center"><img src="docs/figures/fig1_system_overview.png" width="100%" alt="DFP 시스템 구조도"></p>
+<p align="center"><img src="docs/figures/system_overview.png" width="100%" alt="DFP 시스템 구조도"></p>
 <p align="center">시스템 구조도. 한 결정 주기(0.2초)의 실제 데이터로 그렸습니다. 불꽃은 이 연구에서 학습한 모듈, 눈송이는 사전 학습 후 고정한 모듈, 톱니는 규칙·기하 모듈입니다.</p>
 
 | 단계 | 모듈 | 역할 |

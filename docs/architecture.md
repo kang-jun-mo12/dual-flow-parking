@@ -4,7 +4,7 @@
 
 시스템은 인식, 판단, 실행의 세 단계로 이루어지고, 0.2초마다 인식부터 차량 제어까지 한 주기가 돕니다.
 
-<p align="center"><img src="figures/fig1_system_overview.png" width="100%" alt="DFP 시스템 구조도"></p>
+<p align="center"><img src="figures/system_overview.png" width="100%" alt="DFP 시스템 구조도"></p>
 <p align="center">시스템 구조도. 한 결정 주기(0.2초)의 실제 데이터로 그렸습니다. 불꽃은 이 연구에서 학습한 모듈, 눈송이는 사전 학습 후 고정한 모듈, 톱니는 규칙·기하 모듈입니다.</p>
 
 | 단계 | 모듈 | 구분 |
@@ -31,7 +31,7 @@
 
 BEV 투영기가 찍은 격자의 잘못 찍힌 칸과 빠진 칸을 바로잡는 U-Net입니다. 지금의 격자와 함께 최근 2초의 격자를 병목 층의 기억으로 읽어, 정적 점유, 동적 점유, 동적 칸의 속도를 냅니다. 이 출력에서 보행자 추적기가 보행자를 사람 단위로 묶고, 주차 차량 점유 지도가 주차 차량을 누적합니다.
 
-<p align="center"><img src="figures/fig2_bev_occupancy_motion_network.png" width="100%" alt="BEV 점유·움직임 추정 네트워크 구조"></p>
+<p align="center"><img src="figures/module1_bev_occupancy_motion_network.png" width="100%" alt="BEV 점유·움직임 추정 네트워크 구조"></p>
 <p align="center">BEV 점유·움직임 추정 네트워크. 보행자가 5 m 앞을 건너는 한 장면에서 이 네트워크의 실제 입력, 특징 맵, 출력을 그렸습니다. 특징 맵의 맨 앞 사각형은 그 단계의 특징 맵을 주성분 3개로 칠한 것이고, 뒤에 겹친 판은 채널을 나타냅니다.</p>
 
 수집한 에피소드의 정답 BEV(정적 점유, 동적 점유, 속도)로 학습했습니다(`bev_refiner.py`).
@@ -61,7 +61,7 @@ BEV 조건 인코더 → 문맥 쿼리 24개 (192차원)
 후륜축 기준으로 곡률을 길이에 따라 적분 → 구간마다 64점, 최대 두 구간의 경로와 속도
 ```
 
-<p align="center"><img src="figures/fig3_parking_trajectory_generator.png" width="100%" alt="주차 궤적 생성기 구조"></p>
+<p align="center"><img src="figures/module2_parking_trajectory_generator.png" width="100%" alt="주차 궤적 생성기 구조"></p>
 <p align="center">주차 궤적 생성기. 시스템 구조도와 같은 결정 단계의 실제 데이터입니다. 오른쪽은 DDP 분할 위에 그린 후보 8개이고, 굵은 선이 선택된 궤적입니다.</p>
 
 | 부분 | 내용 |
@@ -104,7 +104,7 @@ BEV 조건 인코더 → 문맥 쿼리 24개 (192차원)
 
 통합 BEV 장면 표현과 함께, 차가 선택된 주차 궤적을 따라 3초 동안 지나갈 자리를 입력으로 받습니다. 출력은 그 3초 안에 보행자와 부딪힐 확률과 정적 장애물과 부딪힐 확률입니다. 정답은 시뮬레이터 정보로 계산한 기하 판정이지만, 주행 중에는 카메라로 만든 입력만 읽습니다.
 
-<p align="center"><img src="figures/fig4_path_conflict_risk_predictor.png" width="100%" alt="경로 충돌 위험 예측기 구조"></p>
+<p align="center"><img src="figures/module3_path_conflict_risk_predictor.png" width="100%" alt="경로 충돌 위험 예측기 구조"></p>
 <p align="center">경로 충돌 위험 예측기. 이 장면의 계획은 5 m 앞 보행자에게서 멀어지는 후진이므로 충돌 위험이 없다고 예측합니다.</p>
 
 #### 학습
@@ -117,7 +117,7 @@ BEV 조건 인코더 → 문맥 쿼리 24개 (192차원)
 
 확률이 높은 의도 두 개에서 4개씩, 모두 8개의 후보 동작을 냅니다. 의도를 먼저 정하는 것은 왼쪽 회피와 오른쪽 회피가 평균되어 정면으로 가는 동작이 나오는 것을 막기 위해서입니다. 또 제어가 0.2초 늦게 반영되므로, 결정은 0.2초 뒤의 상태를 기준으로 내립니다.
 
-<p align="center"><img src="figures/fig5_avoidance_policy.png" width="100%" alt="의도 조건부 회피 정책 구조"></p>
+<p align="center"><img src="figures/module4_avoidance_policy.png" width="100%" alt="의도 조건부 회피 정책 구조"></p>
 <p align="center">의도 조건부 회피 정책. 두 동작 사이에서 확률이 갈린 장면입니다. 확률이 높은 두 의도(후진하며 왼쪽, 전진하며 왼쪽)에서 후보를 4개씩 냅니다.</p>
 
 #### 학습: 전문가 개입 DAgger (DAgger with Expert Intervention)
