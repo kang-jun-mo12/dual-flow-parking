@@ -2,666 +2,120 @@
 
 **DFP: A Dual Flow-Matching Framework with Learned Risk-Aware Mode Switching for Vision-Based Autonomous Parking among Pedestrians and Obstacles**
 
-<p align="center"><img src="docs/demo/carla_obstacle.gif" width="880" alt="CARLA 주행: 정적 장애물 + 횡단 보행자"></p>
+[한국어 README](README.ko.md)
 
-<p align="center">정적 장애물 + 횡단 보행자 (벤치마크 n05, 2배속)</p>
+<p align="center"><img src="docs/demo/carla_obstacle.gif" width="880" alt="CARLA run: static obstacle + crossing pedestrian"></p>
 
-<p align="center"><img src="docs/demo/carla_pedestrian.gif" width="880" alt="CARLA 주행: 후방 접근 보행자"></p>
+<p align="center">Static obstacle + crossing pedestrian (benchmark n05, 2× speed)</p>
 
-<p align="center">후방 접근 보행자 (벤치마크 n09, 2배속)</p>
+<p align="center"><img src="docs/demo/carla_pedestrian.gif" width="880" alt="CARLA run: pedestrian approaching from behind"></p>
 
-<p align="center"><img src="docs/demo/carla_prop.gif" width="880" alt="CARLA 주행: 정적 장애물"></p>
+<p align="center">Pedestrian approaching from behind (benchmark n09, 2× speed)</p>
 
-<p align="center">정적 장애물 (벤치마크 n12, 2배속)</p>
+<p align="center"><img src="docs/demo/carla_prop.gif" width="880" alt="CARLA run: static obstacle"></p>
 
-<p align="center"><img src="docs/demo/carla_headon.gif" width="880" alt="CARLA 주행: 정면 접근 보행자"></p>
+<p align="center">Static obstacle (benchmark n12, 2× speed)</p>
 
-<p align="center">정면 접근 보행자 (벤치마크 n13, 2배속)</p>
+<p align="center"><img src="docs/demo/carla_headon.gif" width="880" alt="CARLA run: head-on pedestrian"></p>
 
-<p align="center">왼쪽은 차를 위에서 따라가며 찍은 CARLA 화면으로, 보기 위해서만 씁니다. 오른쪽 카메라 6장이 시스템의 실제 입력입니다. 위쪽 표시는 지금 어느 모드로 달리는지(파랑: 회피 주행, 초록: 주차 주행)를 나타냅니다.</p>
+<p align="center">Head-on pedestrian (benchmark n13, 2× speed)</p>
 
-## 성능 요약
+<p align="center">Left: a CARLA view following the car from above, for visualisation only. Right: the six cameras, which are the system's only perception input. The badge shows the current driving mode (blue: avoidance, green: parking).</p>
 
-두 벤치마크 모두 DDP(Dino-Diffusion Parking)의 평가 환경을 씁니다. CARLA 0.9.11의 Town04_Opt 주차장에서 목표 칸 16개, 출발점 6곳, 날씨 3종(Same, Mild, Large)으로 평가합니다.
+## Results
 
-**장애물 없는 DDP 주차 벤치마크.** 주차 궤적 생성기만 돌려 DDP 평가를 그대로 수행했습니다. 값은 날씨마다 384회의 주차 성공률(TSR)입니다.
+Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the Town04_Opt parking lot in CARLA 0.9.11, 16 goal slots, 6 start positions and three weathers (Same, Mild, Large).
 
-| 방법 | Same | Mild | Large |
+**DDP parking benchmark without obstacles.** The parking trajectory generator alone, run through the DDP evaluation. Target success rate (TSR) over 384 episodes per weather.
+
+| Method | Same | Mild | Large |
 |---|---|---|---|
-| **DFP 주차 궤적 생성기** | **1.000** | **0.997** | **1.000** |
-| DDP 공개 체크포인트 (직접 측정) | 0.883 | 0.914 | 0.917 |
-| CAA-Policy 공개 체크포인트 (DDP 논문 표 II) | 0.86 | 0.39 | 0.32 |
-| E2E Parking 공개 체크포인트 (직접 측정) | 0.740 | 0.003 | 0.000 |
+| **DFP parking trajectory generator** | **1.000** | **0.997** | **1.000** |
+| DDP public checkpoint (our run, DDP evaluator) | 0.883 | 0.914 | 0.917 |
+| CAA-Policy public checkpoint (DDP paper, Table II) | 0.86 | 0.39 | 0.32 |
+| E2E Parking public checkpoint (our run) | 0.740 | 0.003 | 0.000 |
 
-**장애물 확장 DDP 주차 벤치마크.** 같은 평가에 보행자와 정적 장애물이 나오는 사례 6종을 더한 자체 벤치마크이고, 전체 시스템으로 주행했습니다. 날씨마다 96회를 회피 정책의 샘플링 시드 3개로 재서, 날씨마다 288회입니다.
+**DDP parking benchmark with pedestrians and obstacles.** Our extension of the same evaluation with six pedestrian and static-obstacle cases, driven by the full system. 96 episodes per weather, repeated with three sampling seeds of the avoidance policy (288 per weather).
 
-| 구성 | Same | Mild | Large | 전체 |
+| Method | Same | Mild | Large | Total |
 |---|---|---|---|---|
-| **DFP 전체 시스템** | **286/288 (99.3%)** | **282/288 (97.9%)** | **283/288 (98.3%)** | **851/864 (98.5%)** |
+| **DFP full system** | **286/288 (99.3%)** | **282/288 (97.9%)** | **283/288 (98.3%)** | **851/864 (98.5%)** |
 
-모듈을 하나씩 빼거나 바꾼 비교(ablation)는 Same 날씨에서 같은 시드 3개로 따로 쟀습니다. 회피 정책을 빼고 주차 궤적 생성기만 쓰면 22.2%, 주차와 회피를 한 모델로 학습하면 18.8%로 떨어집니다. 측정 조건과 전체 비교는 [주차 궤적 생성기](#주차-궤적-생성기)와 [구성 요소 비교](#구성-요소-비교-same)에 있습니다.
+The ablation was run in the Same weather with the same three seeds. Without the avoidance policy (parking trajectory generator only) the success rate drops to 22.2%, and a single model trained for both parking and avoidance reaches 18.8%. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the full comparison.
 
-## 개요
+## Overview
 
-DFP(Dual-Flow Parking)는 CARLA 주차장에서 보행자와 정적 장애물을 피하면서 목표 칸에 후진 주차하는 시스템입니다. 입력은 차 둘레의 카메라 6대와 차량 상태뿐이고, 주행 중에 경로 최적화기나 탐색 알고리즘(A* 등)을 쓰지 않습니다.
+DFP parks a car in reverse into a goal slot in a CARLA parking lot while avoiding pedestrians and static obstacles. Its inputs are six surround-view cameras and the vehicle state; no path optimiser or search (such as A*) runs while driving.
 
-주차는 **주차 궤적 생성기**가, 회피는 **의도 조건부 회피 정책**이 맡으며, 두 모델 모두 Flow 매칭 생성 모델입니다. 어느 쪽이 운전할지는 **경로 충돌 위험 예측기**의 예측을 받아 **주행 모드 전환기**가 정합니다.
+Parking is handled by the **parking trajectory generator** and avoidance by the **intent-conditioned avoidance policy**; both are flow-matching generative models. The **path conflict risk predictor** estimates whether the current parking path will be blocked, and the **driving mode switcher** uses that estimate to decide which of the two drives.
 
-<p align="center"><img src="docs/figures/fig1_system_overview.png" width="100%" alt="DFP 시스템 구조도"></p>
-<p align="center">시스템 구조도. 한 결정 주기(0.2초)의 실제 데이터로 그렸습니다. 불꽃은 이 연구에서 학습한 모듈, 눈송이는 사전 학습 후 고정한 모듈, 톱니는 규칙·기하 모듈입니다.</p>
+<p align="center"><img src="docs/figures/fig1_system_overview.png" width="100%" alt="DFP system overview"></p>
+<p align="center">System overview, drawn from the real data of one decision step (0.2 s). Flame: trained in this work; snowflake: pretrained and frozen; gear: rule or geometry.</p>
 
-## 목차
-
-1. [시스템 구조](#시스템-구조): 입력에서 출력까지 모듈별 기능, 실행 시간
-2. [주차 궤적 생성기](#주차-궤적-생성기): 모델 구성, 라벨, 학습, 장애물 없는 DDP 벤치마크 결과, 공개 체크포인트와의 비교, Flow 적분 스텝·재계획 간격, 출력 방식 비교
-3. [구현](#구현): 파일, 가중치, 학습 방법
-4. [실행](#실행)
-5. [장애물 확장 DDP 주차 벤치마크](#장애물-확장-ddp-주차-벤치마크): 구성, 결과, 시드 반복, 구성 요소 비교, 단일 모델과의 비교, 측정 기록, 96회 주행 영상
-
-## 시스템 구조
-
-시스템은 인식, 판단, 실행의 세 단계로 이루어지고, 0.2초마다 인식부터 차량 제어까지 한 주기가 돕니다.
-
-### 1. 인식: 카메라 영상에서 통합 BEV 장면 표현까지
-
-| 모듈 | 입력 | 출력 | 기능 |
-|---|---|---|---|
-| 서라운드 뷰 카메라 (Surround-View Cameras) | | RGB 영상 6장 (400×300) | 차 둘레 여섯 방향을 찍습니다. |
-| BEV 시맨틱 분할기 (BEV Semantic Segmenter) | 영상 6장 | BEV 분할, BEV 특징 | 영상 6장을 위에서 내려다본 지도로 바꾸고 차량과 주차 칸을 구분합니다. DDP의 앞단을 그대로 씁니다. |
-| 객체 검출기 (Object Detector) | 영상 6장 | 사람·장애물 상자 | YOLO-World로 사람과 장애물(고깔, 쓰레기통 등)을 찾습니다. 찾을 대상을 글자로 지정하는 모델이라 따로 학습하지 않았습니다. |
-| 깊이 추정기 (Depth Estimator) | 영상 6장 | 픽셀별 거리 | UniDepth V2-S로 픽셀마다 카메라로부터의 거리를 추정합니다. |
-| BEV 투영기 (BEV Projector) | 분할, 검출, 거리 | 8채널 BEV 격자 | 검출한 사람·장애물과 바닥을 거리 정보를 이용해 차 주변 32×20 m 격자(한 칸 10 cm)에 옮겨 찍습니다. |
-| BEV 점유·움직임 추정 네트워크 (BEV Occupancy and Motion Network) | 최근 2초의 BEV 격자 | 정적 점유, 동적 점유, 동적 칸의 속도 | 투영한 격자에는 잘못 찍힌 칸과 빠진 칸이 섞여 있습니다. 이 네트워크는 최근 2초의 격자를 함께 읽어 정적 장애물, 움직이는 물체와 그 속도를 추정하며, 잠깐 가려진 보행자도 반영합니다. |
-| 보행자 추적기 (Pedestrian Tracker) | 동적 점유와 속도, 검출 결과 | 보행자 목록 (위치, 속도) | 동적 점유 덩어리를 사람 단위로 묶어 추적합니다. 한 프레임에만 나타난 오검출은 거르고, 카메라 사각에 들어간 사람은 마지막 속도로 최대 4초 동안 이어 갑니다. |
-| 주차 차량 점유 지도 (Parked-Vehicle Occupancy Map) | 정적 점유, BEV 분할 | 주차장 전체의 주차 차량 지도 | 에피소드 동안 카메라로 본 주차 차량을 주차장 좌표에 누적합니다. 주차 궤적을 고를 때 씁니다. |
-| 통합 BEV 장면 표현 (Unified BEV Scene Representation) | 위의 결과, 목표 칸 | 판단 모듈의 공통 입력 | 정적 장애물, 보행자(위치·속도), 목표 칸을 한 장의 BEV에 그립니다. |
-
-<p align="center"><img src="docs/figures/fig2_bev_occupancy_motion_network.png" width="100%" alt="BEV 점유·움직임 추정 네트워크 구조"></p>
-<p align="center">BEV 점유·움직임 추정 네트워크. 보행자가 5 m 앞을 건너는 한 장면에서 이 네트워크의 실제 입력, 특징 맵, 출력을 그렸습니다. 특징 맵의 맨 앞 사각형은 그 단계의 특징 맵을 주성분 3개로 칠한 것이고, 뒤에 겹친 판은 채널을 나타냅니다.</p>
-
-### 2. 판단: 주차 궤적과 회피 동작
-
-**주차 궤적 생성기 (Parking Trajectory Generator)**
-
-BEV 시맨틱 분할기의 BEV 특징과 목표 칸을 조건으로 목표 칸까지의 후진 주차 궤적을 Flow 매칭으로 생성합니다. 먼저 궤적의 구조(전진·후진 구간의 수와 순서)를 고른 뒤 구간마다 스플라인 계수를 생성하고, 이를 경로점으로 풉니다. 구간마다 64점이고 최대 두 구간입니다. 주차 주행 중에는 1.6초마다 다시 계획합니다. 이 모델은 미리 학습한 뒤 고정했으며, 회피 능력은 이 모델에 넣지 않았습니다.
-
-**충돌 없는 궤적 선택기 (Collision-Free Trajectory Selector)**
-
-주차 궤적 생성기가 낸 샘플 가운데 목표 칸 안에서 멈추고 주차 차량 점유 지도와 겹치지 않는 것만 남긴 뒤, 그중 가장 대표적인 궤적(medoid)을 고릅니다. 최적화나 탐색으로 궤적을 고치지는 않습니다. 남는 샘플이 없으면 "유효한 궤적 없음"을 돌려주고, 이 경우 회피 정책이 차를 주차 시작 구역으로 다시 데려갑니다.
-
-**경로 충돌 위험 예측기 (Path Conflict Risk Predictor)**
-
-통합 BEV 장면 표현과 함께, 차가 선택된 주차 궤적을 따라 3초 동안 지나갈 자리를 입력으로 받습니다. 출력은 그 3초 안에 보행자와 부딪힐 확률과 정적 장애물과 부딪힐 확률입니다. 정답은 시뮬레이터 정보로 계산한 기하 판정이지만, 주행 중에는 카메라로 만든 입력만 읽습니다.
-
-<p align="center"><img src="docs/figures/fig4_path_conflict_risk_predictor.png" width="100%" alt="경로 충돌 위험 예측기 구조"></p>
-<p align="center">경로 충돌 위험 예측기. 이 장면의 계획은 5 m 앞 보행자에게서 멀어지는 후진이므로 충돌 위험이 없다고 예측합니다.</p>
-
-**의도 조건부 회피 정책 (Intent-Conditioned Avoidance Policy)**
-
-통합 BEV 장면 표현과 차량 상태를 읽고, 앞으로 0.8초 동안의 조향·속도·기어를 0.2초 간격 4스텝으로 냅니다. 먼저 회피 의도 8가지 가운데 하나를 고르고, 그 의도에 맞는 동작을 Flow 매칭으로 생성합니다. 의도는 주차 시작 구역으로 가기, 대기, 전진하며 왼쪽·오른쪽으로 돌아가기, 후진하며 왼쪽·오른쪽으로 비키기, 뒤로 물러나기, 앞으로 벗어나기입니다.
-
-확률이 높은 의도 두 개에서 4개씩, 모두 8개의 후보 동작을 냅니다. 의도를 먼저 정하는 것은 왼쪽 회피와 오른쪽 회피가 평균되어 정면으로 가는 동작이 나오는 것을 막기 위해서입니다. 또 제어가 0.2초 늦게 반영되므로, 결정은 0.2초 뒤의 상태를 기준으로 내립니다.
-
-<p align="center"><img src="docs/figures/fig5_avoidance_policy.png" width="100%" alt="의도 조건부 회피 정책 구조"></p>
-<p align="center">의도 조건부 회피 정책. 두 동작 사이에서 확률이 갈린 장면입니다. 확률이 높은 두 의도(후진하며 왼쪽, 전진하며 왼쪽)에서 후보를 4개씩 냅니다.</p>
-
-### 3. 실행: 운전 모드를 정하고 차를 움직이기
-
-**주행 모드 전환기 (Driving Mode Switcher)**
-
-주차 주행(주차 궤적 생성기)과 회피 주행(의도 조건부 회피 정책) 중 하나를 고릅니다. 경로 충돌 위험 예측기의 두 확률 중 하나가 0.5 이상이면 회피 주행으로 바꾸고, 두 확률이 모두 0.3 아래로 0.6초 동안 유지되어야 위험이 끝났다고 봅니다. 문턱을 둘로 나눈 것은 경계 부근에서 모드가 계속 바뀌는 것을 막기 위해서입니다.
-
-회피 주행 중에도 0.4초마다 주차 궤적 생성기에 궤적을 요청하고, 다음 세 조건을 모두 만족하면 주차 주행으로 돌아갑니다(주차 재개 판정, Parking Resumption Check).
-
-1. 위험이 끝났습니다.
-2. 최근 1초 안에 받은 유효한 주차 궤적이 있습니다.
-3. 차가 주차 시작 구역에 서 있습니다. 시작 구역은 통로 중심선 위에서 목표 칸을 4.5~7.5 m 지난 곳이며, 옆으로 0.6 m, 방향 10도 안이어야 합니다.
-
-차가 서 있는데 유효한 궤적을 세 번 연속 받지 못하면, 그 자리에서는 주차할 수 없다는 신호를 회피 정책의 입력으로 넣습니다. 회피 정책은 그 자리를 벗어나 시작 구역을 다시 찾습니다.
-
-**후보 동작 안전 필터 (Candidate Action Safety Filter)**
-
-회피 정책이 낸 후보 8개를 차량 운동 모델로 4초 앞까지 굴려 봅니다. 이때 보행자는 지금 속도로 계속 걷는다고 가정합니다. 1.3초 안에 부딪히지 않고, 그 뒤에도 보행자와 0.35 m 이상 떨어질 수 있는 첫 후보를 실행합니다. 그런 후보가 없으면 서 있는 것도 위험한 경우에는 보행자와 가장 멀어지는 후보를, 그렇지 않은 경우에는 1.3초 안에만 안전한 후보를 고르고, 안전한 후보가 하나도 없으면 정지합니다. 필터는 새 동작을 만들지 않고 회피 정책의 후보 중에서만 고릅니다.
-
-**경로 추종 제어기 (Path Tracking Controller)**
-
-주차 주행에서는 선택된 주차 궤적의 경로와 속도 시간표를 따라 조향·가감속·기어를 만듭니다. 회피 주행에서는 안전 필터를 통과한 동작을 그대로 차에 넣습니다.
-
-### 한 번의 결정 주기 (0.2초)
-
-1. 카메라 6장으로 통합 BEV 장면 표현을 갱신합니다.
-2. 경로 충돌 위험 예측기가 지금 주차 궤적의 위험을 예측합니다.
-3. 주행 모드 전환기가 주차 주행과 회피 주행 중 하나를 고릅니다.
-4. 주차 주행이면 경로 추종 제어기가 주차 궤적을 따라가고, 회피 주행이면 회피 정책이 후보 8개를 내고 후보 동작 안전 필터가 그중 하나를 실행합니다.
-
-### 실행 시간
-
-개발 PC(RTX 5070 Ti, Windows, torch 2.11 + CUDA 12.8)에서 CARLA 없이 잰 값입니다. 보행자가 지나가는 주차장 에피소드 하나의 카메라 기록(결정 156회, 처음 10회 제외)을 시스템 서버와 같은 코드에 넣고, 다른 작업이 없는 GPU에서 각 단계를 차례로 실행했습니다.
-
-| 단계 | 실행 시점 | 평균 (ms) | 95% (ms) |
-|---|---|---|---|
-| 인식: 근거 BEV | 매 결정 | 111.2 | 122.9 |
-| ㄴ 객체 검출기 · 깊이 추정기 · BEV 시맨틱 분할기 (세 모델을 동시에) | | 약 72 | |
-| ㄴ BEV 투영기 (깊이 축척 보정, 상자 들어 올리기, 합치기, 추적, CPU) | | 약 35 | |
-| BEV 점유·움직임 추정 네트워크 + 보행자 추적 | 매 결정 | 11.4 | 13.0 |
-| 경로 충돌 위험 예측기 | 매 결정 | 9.4 | 10.4 |
-| 의도 조건부 회피 정책 (후보 생성) | 회피 주행 중 | 19.4 | 22.4 |
-| 후보 동작 안전 필터 | 회피 주행 중 | 0.7 (중앙값) | 53.4 |
-| **결정 1회 합계** | | **159.5** | **202.7** |
-| 주차 궤적 계획 1회 (DDP 앞단 41.4 + Flow 샘플링 46.1 + 경로 복원 2.6) | 1.6초마다 | 90.1 | 94.4 |
-
-인식의 세 모델은 동시에 실행됩니다. 객체 검출기(YOLO-World)와 BEV 시맨틱 분할기(DDP 앞단)는 각자의 스레드에서, 깊이 추정기(UniDepth V2-S)는 별도 CUDA 스트림에서 돕니다. 하나씩 돌리면 각각 33.1 ms, 39.8 ms, 52.8 ms인데, GPU를 나눠 쓰기 때문에 함께 돌리면 약 72 ms가 걸립니다. 안전 필터는 첫 후보가 짧은 검사를 통과하면 1 ms 안에 끝나지만, 통과하는 후보가 없어 우회 동작을 길게 내다볼 때는 약 50 ms가 걸립니다. 주차 궤적 생성기를 Euler 4스텝으로 돌리면 Flow 샘플링은 24.4 ms, 계획 1회는 67.2 ms입니다.
-
-장애물 없는 DDP 벤치마크와 Euler·재계획 실험은 주차 궤적 생성기만 쓰는 구성이므로, 그때 실행되는 것은 표의 마지막 줄(주차 궤적 계획 1회)뿐입니다. 나머지 단계는 장애물 벤치마크에서 쓰는 전체 시스템에 해당합니다.
-
-결정 1회는 평균 160 ms로 결정 주기 0.2초 안에 들어오지만, 95% 값(203 ms)은 주기와 거의 같습니다. CARLA 평가는 동기 모드라 시뮬레이터가 결정을 기다리므로 평가 결과에는 영향이 없습니다. 다만 실제 시스템에서는 시스템 서버와 주차 모델 서버가 GPU를 함께 쓰므로, 두 작업이 겹치는 순간에는 이보다 길어질 수 있습니다.
-
-처음 잰 결정 1회는 평균 218 ms(95% 254 ms)였고, 출력을 바꾸지 않는 세 가지 수정으로 줄였습니다. 첫째, 카메라 간 상자 합치기에서 이미 검사한 물체 쌍의 결과와 물체별 칸 목록을 재사용하게 했습니다. 합치는 순서와 규칙은 같습니다. 둘째, 깊이 추정기를 객체 검출기와 동시에 돌렸습니다. 셋째, 발자국 맞추기의 각도 탐색을 한 번에 계산하게 했습니다. 수정 전후의 근거 BEV를 주차장 에피소드 두 개(결정 332회)에서 비교한 결과, 깊이 점 채널, 물체 채널, 속도, 물체 목록이 비트 단위로 같았습니다. DDP 확률 채널만 값의 약 0.6%가 1~3/255만큼 달랐는데, 이는 수정 전 코드를 두 번 돌려도 같은 크기로 나타나는 GPU 연산의 비결정성입니다. 따라서 이 README의 주행 결과는 다시 재지 않았습니다.
-
-측정 도구는 `tools/time_modules.py`, 결과 파일은 `results/timing/rtx5070ti.json`(최적화 전은 `rtx5070ti_before_speedup.json`)입니다.
-
-### 시뮬레이터에서 직접 읽는 값
-
-시뮬레이터에서는 차의 위치·방향·속도와 목표 칸의 위치만 읽습니다. 위치 추정은 이 시스템의 범위 밖이기 때문입니다. 장애물, 보행자, 주차 차량은 모두 카메라로 인식한 결과만 쓰며, 안전 필터와 궤적 선택기도 마찬가지입니다.
-
-## 주차 궤적 생성기
-
-주차 궤적 생성기는 Dino-Diffusion Parking(DDP)의 인식 앞단을 그대로 두고, Diffusion 플래너를 Flow 매칭 플래너로 바꾼 모델입니다. 앞으로 약 6.4초의 주차 궤적을 생성하고 1.6초마다 다시 계획합니다. 가중치는 이 저장소의 `weights/parking_model.pt`이며, 회피 능력을 더하는 동안에는 다시 학습하지 않고 고정했습니다.
-
-### 모델 구성
-
-```text
-카메라 6대 → DINOv2 ViT-B/14 reg → 깊이 48구간 → Lift & Splat → BEV 인코더 → 목표 FiLM
-           → Fused BEV (264ch + 분할 3ch, 16×16, 차 주변 20×20 m)                              [DDP 앞단, 고정]
-                                │
-목표 포즈(x, y, yaw) + 차량 상태(부호 있는 속도, 조향, 후진 여부)
-                                ▼
-BEV 조건 인코더 → 문맥 쿼리 24개 (192차원)
-                                ▼
-궤적 구조 분류: 전진(F) · 전진→후진(F→R) · 후진(R) · 후진→전진(R→F) 중 상위 2개
-                                ▼
-구간별 Flow 매칭 (구조마다 후보 4개, 모두 8개): 구간마다 길이 + 곡률 스플라인 12계수 + 속도 스플라인 12계수
-                                ▼
-후륜축 기준으로 곡률을 길이에 따라 적분 → 구간마다 64점, 최대 두 구간의 경로와 속도
-```
-
-<p align="center"><img src="docs/figures/fig3_parking_trajectory_generator.png" width="100%" alt="주차 궤적 생성기 구조"></p>
-<p align="center">주차 궤적 생성기. 시스템 구조도와 같은 결정 단계의 실제 데이터입니다. 오른쪽은 DDP 분할 위에 그린 후보 8개이고, 굵은 선이 선택된 궤적입니다.</p>
-
-| 부분 | 내용 |
-|---|---|
-| 입력 BEV | DDP 앞단의 Fused BEV 267채널 × 16 × 16. 앞단은 DDP 공개 체크포인트의 인식 부분을 그대로 쓰며 학습하지 않습니다. |
-| BEV 조건 인코더 | BEV 256칸을 위치 정보가 붙은 토큰으로 만들고, 목표 포즈(÷ 10 m, 10 m, 180°)와 차량 상태 3개 값을 함께 읽어 문맥 쿼리 24개를 냅니다. |
-| 궤적 구조 분류 | 앞으로 6.4초 동안의 기어 구조 4종 중 하나를 고릅니다. 구조를 먼저 정하므로 전진 궤적과 후진 궤적이 섞이지 않습니다. |
-| 구간별 Flow 매칭 | 가우시안 노이즈에서 구간 계수(길이, 곡률 12개, 속도 12개)로 가는 Flow를 구간 U-Net이 학습합니다. U-Net 가운데 층에서 BEV 토큰을 직접 읽습니다(BEV attention). 생성은 Euler 8스텝입니다. |
-| 경로 복원 | 곡률과 길이를 후륜축 기준으로 적분해 경로를 만듭니다. 시작 속도는 현재 속도로, 기어가 바뀌는 지점의 속도는 0으로 고정합니다. |
-| 크기 | 2,758,857 파라미터(앞단 제외). 후보 8개 생성(Flow 샘플링) 약 46 ms, DDP 앞단을 포함한 계획 1회 약 90 ms (RTX 5070 Ti, [실행 시간](#실행-시간)) |
-
-궤적을 조향각이 아니라 곡률로 표현한 데는 이유가 있습니다. 조향각으로 표현하면 궤적에서 거꾸로 구한 조향이 최대 조향각을 넘어 잘리고, 그만큼 경로 오차가 커집니다. 같은 라벨 점검에서 경로 오차의 95% 값은 조향 표현이 0.478 m, 곡률 표현이 0.153 m였습니다.
-
-### 라벨
-
-공개 주차 데이터 `ai4ce-drive/CarlaParking`의 `parkinglot_1000`과 `Jas000n/e2e_dataset`에서, 전진한 뒤 후진해 들어가는 전문가 궤적 866개를 골랐습니다. 학습에 800개, 검증에 66개를 씁니다. 학습 규모는 DDP 논문의 800개에 맞췄습니다.
-
-4프레임(0.4초)마다 그 뒤 64프레임(약 6.4초)을 잘라 학습 창으로 쓰며, 학습 창은 47,807개, 검증 창은 3,963개입니다. 구간은 속도가 0.1 m/s 이상인 프레임에서 후진 여부가 바뀌는 곳을 기준으로 나눕니다. 궤적의 기준점은 차량 중심에서 1.5 m 뒤의 후륜축으로 옮겼습니다. 차량 중심을 기준으로 하면 재현 오차가 크게 늘어나기 때문입니다. 또 전문가 궤적의 끝을 목표 칸 중심에서 0.30 m 앞으로 당겼습니다. CARLA에서 차가 멈출 때 기준점이 0.3 m가량 더 밀려 들어가는 것을 상쇄하기 위해서입니다.
-
-### 학습
-
-| 항목 | 값 |
-|---|---|
-| 손실 | 궤적 구조 분류의 교차 엔트로피 + 구간 계수의 Flow 매칭 손실 |
-| 에폭 · 배치 · 학습률 | 100 · 256 · 3×10⁻⁴, 시드 1 |
-| 장면 지우기 | 학습 샘플의 40%에서 BEV 입력을 0으로 지웁니다. 장면에만 기대지 않고 목표와 차량 상태로도 궤적을 만들게 하려는 것입니다. |
-| 체크포인트 선택 | 검증 손실이 가장 낮은 99에폭 |
-| 검증 결과 | 구조 정확도 99.6%, Flow 손실 0.260 |
-| 학습 시간 | 약 89분 (RTX 5070 Ti 1장) |
-
-같은 데이터와 라벨로 학습을 재현하는 코드와 데이터는 [model-factory](https://github.com/kang-jun-mo12/model-factory) 저장소에 있으며, `models/K12_drop40_s1`이 이 모델과 같은 설정입니다.
-
-### 장애물 없는 DDP 벤치마크 결과 (OpenGL)
-
-주차 궤적 생성기만으로 DDP 평가를 그대로 돌린 결과입니다. 장애물이 없으므로 BEV 시맨틱 분할기(DDP 앞단), 주차 궤적 생성기, 경로 추종 제어기만 쓰고, 객체 검출기, 깊이 추정기, BEV 점유·움직임 추정 네트워크, 경로 충돌 위험 예측기, 회피 정책은 쓰지 않습니다. 뒤의 Euler·재계획 실험도 같은 구성입니다.
-
-평가는 CARLA 0.9.11의 Town04_Opt에서 평가 칸 16개 × 출발점 6곳 × 4회로, 날씨마다 384회입니다. 서버는 DDP와 E2E Parking의 공식 설정과 같은 OpenGL 렌더러(WSL2의 Linux판 CARLA)로 띄웠습니다. 조향은 DDP 제어기와 같게 틱마다 0.1 이하로만 바꾸고 ±0.8로 제한했습니다.
-
-<p align="center"><img src="docs/ddp_benchmark_lot.jpg" width="900" alt="DDP 평가 주차장"></p>
-
-<p align="center">DDP 평가 주차장(Town04_Opt)을 위에서 찍은 CARLA 화면입니다. 위가 2열, 아래가 3열이고, 두 열의 홀수 칸 8개씩이 평가 목표 칸입니다. 주차 차량은 목표 칸마다 seed 66 + 칸 번호로 다시 배치되며, 그림은 목표 칸 2-7일 때의 배치입니다. 차는 가운데 통로의 출발점에서 출발해 후진으로 목표 칸에 들어갑니다.</p>
-
-| 날씨 | 회수 | TSR | 충돌 | 시간 초과 | APE (m) | AOE (°) | APT (s) |
-|---|---|---|---|---|---|---|---|
-| Same | 384 | 1.000 | 0 | 0 | 0.239 | 1.24 | 16.0 |
-| Mild | 384 | 0.997 | 0 | 0 | 0.236 | 1.39 | 16.0 |
-| Large | 384 | 1.000 | 0 | 0 | 0.236 | 1.29 | 16.0 |
-
-1,152회 중 실패는 1회(Mild, 2-1 칸, 출발점 5)였습니다. 목표 위치에서 0.67 m 떨어진 곳에 멈춰 성공 기준을 넘었고, 같은 출발점의 나머지 11회는 성공했습니다. 회차별 기록은 `results/parking_model_ddp/`에 있으며, 아래 명령으로 위 표를 다시 만들 수 있습니다.
-
-```bash
-python tools/summarize_bench.py results/parking_model_ddp/same.csv results/parking_model_ddp/mild.csv results/parking_model_ddp/large.csv
-```
-
-**공개 체크포인트와의 비교**
-
-| 방법 | 출처 | Same | Mild | Large | APT (Same) |
-|---|---|---|---|---|---|
-| **주차 궤적 생성기 (이 저장소)** | 직접 측정 | **1.000** | **0.997** | **1.000** | **16.0 s** |
-| DDP 공개 체크포인트 | 직접 측정 (DDP 평가기) | 0.883 | 0.914 | 0.917 | 21.7 s |
-| CAA-Policy 공개 체크포인트 | DDP 논문 표 II | 0.86 | 0.39 | 0.32 | 20.56 s |
-| E2E Parking 공개 체크포인트 | 직접 측정 | 0.740 | 0.003 | 0.000 | 16.5 s |
-
-세 날씨를 합치면 1,152회 중 이 저장소의 주차 궤적 생성기가 1,151회(99.9%), DDP 공개 체크포인트가 1,042회(90.4%), E2E Parking 공개 체크포인트가 285회(24.7%)를 주차했습니다. 공개 체크포인트들은 실패하는 양상이 서로 다릅니다.
-
-DDP는 한 번도 충돌하지 않았습니다. 실패 110회는 모두 목표 칸 근처에서 위치를 맞추지 못하고 멈추거나(58회) 30초를 넘긴(52회) 경우입니다. 실패의 88%가 목표 칸에서 가장 먼 출발점(±8 m)에서 났고, 같은 장면이 날씨와 관계없이 반복해서 실패했습니다. 날씨가 나빠져도 성공률이 떨어지지 않은 점(Same 88.3%, Large 91.7%)과 함께 보면, 실패의 원인은 인식보다 특정 출발 배치에서의 계획·제어에 있다고 판단합니다. 자세한 내용은 [DDP 평가 기록](docs/experiments/ddp_official_eval.md)에 있습니다.
-
-CAA-Policy(`ai4ce/CAAPolicy`, arXiv:2509.11090)는 제어값을 직접 내는 모델입니다. 표의 값은 DDP 논문이 CAA-Policy 공개 체크포인트로 잰 값이며, 날씨가 나빠질수록 성공률이 크게 떨어집니다(Same 0.86 → Large 0.32). CAA 평가기로 Same 384회를 직접 재 보니 성공률 0.867(APT 21.45 s)로 논문 값과 같았습니다. 이 측정에서 충돌 18회(4.7%) 중 15회가 목표 칸을 지나친 쪽 출발점(+4.8 m, +8 m)에서 났고, 같은 장면인데도 반복마다 성공률이 82~91% 사이에서 달라졌습니다. 자세한 내용은 [CAA-Policy 평가 기록](docs/experiments/caa_policy_eval.md)에 있습니다.
-
-E2E Parking은 Same에서 384회 중 284회를 주차했지만, 날씨가 바뀌면 거의 주차하지 못했습니다. Mild에서는 대부분(346회) 멈춘 채 시간이 초과됐고, Large에서는 충돌 140회, 시간 초과 140회, 주차장 이탈 103회였습니다.
-
-이 비교를 해석할 때는 다음 조건을 함께 봐야 합니다.
-
-- **평가기**: 이 저장소의 모델과 E2E Parking은 이 저장소의 벤치마크(`benchmark.py`)로, DDP는 DDP 저장소의 평가기(`carla_parking_eva.py`)를 수정하지 않고 쟀습니다. 지도, 목표 칸 16개, 출발점 6곳, 주차 차량 시드, 날씨 값, 성공 기준(앞뒤 1.0 m, 옆 0.6 m, 방향 10°, 정지 2프레임)은 모두 같습니다. 본문의 CAA-Policy 직접 측정은 CAA 평가기로 했으므로, 기준 안에 처음 들어온 프레임을 성공으로 센다는 점이 다릅니다.
-- **측정 기계**: 이 저장소의 모델과 E2E Parking은 개발 PC의 WSL2에서, DDP와 CAA-Policy 직접 측정은 Linux 평가 서버에서 쟀습니다. 둘 다 OpenGL 렌더러입니다. 같은 서버에서 이 저장소의 벤치마크로 잰 이 모델의 Same 성공률도 99.5%였습니다([아래](#flow-적분-스텝과-재계획-간격)).
-- **계획·제어 방식**: 각 모델의 방식을 그대로 썼습니다. 이 저장소의 모델은 1.6초마다 다시 계획하고 경로 추종 제어기로 따라가고, DDP는 10 Hz로 계획하고 PID로 따라가며, CAA-Policy는 제어값을 직접 냅니다. 목표 위치는 이 저장소가 속도·IMU 적분으로, DDP와 CAA-Policy는 각자의 학습된 이동량 모델로 추적합니다.
-- **CAA-Policy 값의 출처**: DDP 논문의 실행 환경에서 잰 값이라 렌더링 조건이 우리 측정과 같다는 보장은 없습니다. 다만 Same을 CAA 평가기로 직접 잰 값(0.867)이 논문 값(0.86)과 거의 같았습니다.
-- **일반화**: 학습 궤적 800개 중 평가 칸 16개에 속하는 것은 20개뿐입니다. 따라서 이 결과는 학습에서 거의 보지 못한 칸에 대한 일반화 성능입니다.
-- **학습 반복**: 시드 하나로 학습한 모델 하나의 결과입니다.
-- **원자료**: 이 저장소의 모델과 E2E Parking의 회차별 기록(날씨마다 384회)은 `results/parking_model_ddp/`와 `results/e2e_parking_ddp/`에 있고, `tools/summarize_bench.py`로 표의 값을 다시 셀 수 있습니다. E2E Parking은 저장소가 공개한 `last-0.75.ckpt`를 썼습니다. 이 체크포인트를 평가기에 연결한 코드는 E2E Parking 저장소에 라이선스가 없어 넣지 않았습니다. DDP와 CAA-Policy의 평가기 출력은 평가 서버에 있고, 이 저장소에는 요약만 있습니다.
-
-**재현**: 서버를 OpenGL로 띄운 뒤, 플래너와 평가를 두 프로세스로 실행합니다(`scripts/` 기준).
-
-```bash
-python structure_flow/plan_server.py ../weights/parking_model.pt                       # Python 3.11
-CARLA_EGG=... python structure_flow/benchmark.py --out bench/same --weather same --epochs 4 \
-    --steering pursuit --speed-mode legacy                                              # Python 3.7
-```
-
-측정 당시의 플래너에는 안전 정지 직후 직전 궤적 구조를 먼저 시도하는 처리가 하나 더 있었습니다. 장애물이 없는 이 평가에서는 결과에 큰 차이가 없을 것으로 보지만, 저장소의 `plan_server.py`로 다시 재면 수치가 조금 다를 수 있습니다.
-
-### Flow 적분 스텝과 재계획 간격
-
-주차 궤적 생성기에는 학습과 무관하게 실행할 때 정하는 값이 두 가지 있습니다. 하나는 생성할 때 Flow를 몇 번에 나눠 적분하는지(Euler 스텝 E)이고, 다른 하나는 생성한 6.4초(16스텝) 궤적 중 몇 스텝을 따라간 뒤 다시 계획하는지(실행 스텝 R, 1스텝 = 0.4초)입니다. 이 저장소는 E8 · R4(8스텝 적분, 1.6초마다 재계획)를 씁니다. 이 두 값이 결과를 좌우하는지 확인하려고, 가중치는 그대로 두고 두 값만 바꿔 장애물 없는 DDP 벤치마크(Same, 설정마다 384회)를 다시 쟀습니다. 모두 30개 설정, 11,520회입니다.
-
-결과적으로 성능은 두 값에 둔감했고, 이 저장소의 설정은 안정 구간 안에 있습니다. E가 4 이상이고 재계획 간격이 4초 이하이면 성공률이 97.9~100%로 거의 같았으며, 이 범위를 벗어날 때만 성공률이 떨어졌습니다.
-
-**Euler 스텝** (R4 고정)
-
-| E | 성공률 | 시간 초과 | 위치 오차 (m) | 방향 오차 (°) | 계획 시간 (ms) |
-|---|---|---|---|---|---|
-| 2 | 95.3% | 17 | 0.294 | 1.12 | 10.7 |
-| 4 | 99.0% | 3 | 0.257 | 0.63 | 18.9 |
-| **8 (이 저장소)** | **99.5%** | 1 | 0.253 | 0.64 | 43.7 |
-| 16 | 99.7% | 1 | 0.279 | 0.66 | 84.7 |
-| 32 | 99.5% | 1 | 0.291 | 0.74 | 168.9 |
-
-E가 4~32인 15개 설정은 모두 98.7~99.7%였습니다. 384회에서 1%p는 4회이므로 이 범위 안의 차이는 측정 잡음 수준입니다. E = 2에서는 적분이 거칠어 궤적 끝점 오차가 커지고(검증 창 오프라인 중앙값 0.157 m, E8은 0.119 m), 시간 초과가 17회로 늘어 성공률이 95.3%로 떨어졌습니다. 계획 시간은 E에 거의 비례합니다(스텝당 약 5.3 ms). E4로 줄이면 계획 한 번이 43.7 ms에서 18.9 ms로 줄지만, 계획은 1.6초에 한 번뿐이라 시스템 전체 시간에서 차지하는 비중이 작습니다. 그래서 성공률이 가장 안정적인 E8을 유지했습니다.
-
-**재계획 간격** (E8 고정, 오른쪽 열은 같은 실험을 E4로 한 결과)
-
-| R | 재계획 주기 | 성공률 | 위치 오차 (m) | 방향 오차 (°) | 성공률 (E4) |
-|---|---|---|---|---|---|
-| 2 | 0.8 s | 99.5% | 0.246 | 0.79 | 99.0% |
-| **4 (이 저장소)** | **1.6 s** | **99.5%** | 0.253 | 0.64 | 99.0% |
-| 6 | 2.4 s | 99.5% | 0.311 | 0.88 | 99.2% |
-| 8 | 3.2 s | 98.4% | 0.276 | 0.80 | 97.9% |
-| 10 | 4.0 s | 99.5% | 0.296 | 1.11 | 100.0% |
-| 12 | 4.8 s | 93.2% | 0.352 | 1.39 | 93.5% |
-| 14 | 5.6 s | 87.8% | 0.306 | 1.45 | 82.6% |
-| 16 | 6.4 s | 89.6% | 0.317 | 1.46 | 88.5% |
-
-재계획 간격이 4초 이하일 때는 성공률이 같고, 4.8초 이상에서 크게 떨어졌습니다. 한 궤적을 오래 따라가는 동안 쌓인 추종 오차와 목표 위치 추정 오차를 다음 계획 전까지 바로잡지 못해, 목표 칸 근처에서 기준 밖에 멈추거나 시간이 초과되기 때문입니다. E4와 E8에서 같은 경향이 나타나므로 이 현상은 적분 스텝과 관계가 없습니다. 재계획 간격이 2.4초 이상이면 위치·방향 오차가 모두 1.6초일 때보다 커집니다. 마지막 정렬 단계에서 계획을 덜 자주 고치기 때문입니다. 1.6초는 성공률을 잃지 않으면서 방향 오차가 가장 작은 간격입니다. E4 · R10의 100%는 384회 중 실패가 없었다는 뜻이지만, 성공한 회차 중 32회가 위치 오차 0.6 m를 넘어 기준에 바짝 붙어 있었으므로 더 좋은 설정으로 보지 않았습니다.
-
-설정을 바꿔도 남는 실패도 있습니다. E4 · R2/R4에서 남은 실패 8회는 모두 목표 칸에 옆으로 0.7~0.96 m 비켜 들어간 뒤(허용치 0.6 m), 직진 후진 계획만 되풀이하며 조금씩 들어가다 30초를 넘긴 경우입니다. 이를 바로잡으려면 앞으로 빼서 다시 넣는 기동(후진 → 전진)이 필요한데, 학습 창 47,807개에 그런 구조가 하나도 없어 모델이 만들지 못합니다. 실행 설정이 아니라 학습 데이터의 한계입니다.
-
-이 실험은 Linux 평가 서버에서 `benchmark.py`의 기본 추종 설정(MPC 조향, 속도 스케줄)으로 쟀습니다. 앞의 결과 표는 개발 PC의 WSL2에서 `--steering pursuit --speed-mode legacy`로 잰 것이어서, 같은 E8 · R4가 앞에서는 1.000(384회 중 실패 0), 여기서는 99.5%(실패 2)입니다. 계획 시간은 서버 GPU를 다른 작업과 함께 쓰는 바람에 벤치마크 안에서 잰 값이 부풀려져, RTX 3060에서 후보 8개 생성만 따로 잰 값을 썼습니다. 같은 범위를 개발 PC(RTX 5070 Ti)에서 재면 E8 46.1 ms, E4 24.4 ms로 비슷합니다([실행 시간](#실행-시간)). 전체 표와 실패 회차는 [검증 기록](docs/experiments/parking_euler_replan.md)에 있습니다.
-
-### 출력 방식 비교: 스플라인 계수 · 조작값 · 경유점 + PID
-
-주차 궤적 생성기가 무엇을 출력하는지에 따라 성능이 어떻게 달라지는지 비교했습니다. 세 모델은 출력만 다르고 데이터(전문가 궤적 800개, 정지 깊이 0.30 m 보정), 입력(Fused BEV + 목표 포즈 + 차량 상태, BEV 조건 인코더), 학습 설정(100에폭, 배치 256, 학습률 3×10⁻⁴, 장면 지우기 40%, 시드 1, Euler 8스텝)은 모두 같습니다.
-
-| 출력 방식 | 생성하는 것 | 차를 움직이는 방법 |
+| Stage | Module | Role |
 |---|---|---|
-| **스플라인 계수 (이 저장소의 모델)** | 궤적 구조 + 구간별 곡률·속도 스플라인 계수, 약 6.4초 | 1.6초마다 다시 계획하고 경로 추종 제어기로 따라감 |
-| 조작값 16스텝 | 스로틀·조향·브레이크·후진 여부 16프레임(1.6초, 10 Hz) | 앞 4프레임(0.4초)을 그대로 넣고 다시 생성, 추종 제어기 없음 |
-| 경유점 + PID (DDP 방식) | 경유점 16개(x, y, yaw, 약 0.4초 간격) | 0.1초마다 다시 생성하고, DDP의 PID 제어기(목표 5 km/h)가 다섯 번째 점을 따라감 |
+| Perception | BEV semantic segmenter (DDP front-end), object detector (YOLO-World), depth estimator (UniDepth V2-S) | Frozen pretrained models: BEV segmentation, people and obstacle boxes, metric depth |
+| | BEV projector | Lifts boxes and depth points into an 8-channel BEV grid (32 × 20 m, 0.1 m cells) |
+| | BEV occupancy & motion network | Static occupancy, dynamic occupancy and velocity from the last 2 s of grids (trained) |
+| | Pedestrian tracker, parked-vehicle occupancy map | People as tracks; parked cars accumulated in the lot frame |
+| | Unified BEV scene representation | The common 12-channel input of the decision modules |
+| Decision | Parking trajectory generator | Flow matching over the trajectory structure and its spline segments; 8 candidates, replanned every 1.6 s (trained) |
+| | Collision-free trajectory selector | Keeps candidates that stop in the slot and clear parked cars; takes the medoid |
+| | Path conflict risk predictor | P(pedestrian), P(obstacle) on the selected path within 3 s (trained) |
+| | Intent-conditioned avoidance policy | Chooses one of 8 avoidance intents, then generates 0.8 s action chunks by flow matching (trained) |
+| Execution | Driving mode switcher | Switches between parking and avoidance with hysteresis; decides when parking resumes |
+| | Candidate action safety filter | Rolls the 8 candidates out 4 s ahead and runs the first safe one |
+| | Path tracking controller | Follows the parking path and its speed profile |
 
-**결과 (장애물 없는 DDP 벤치마크, Same 384회, OpenGL, 같은 출발점)**
+On an RTX 5070 Ti one decision step takes 160 ms on average (203 ms at the 95th percentile), and one parking plan 90 ms.
 
-| 출력 방식 | TSR | 충돌 | 칸 밖 정지 | 시간 초과 | APE (m) | AOE (°) | APT (s) |
-|---|---|---|---|---|---|---|---|
-| **스플라인 계수** | **1.000** | 0 | 0 | 0 | **0.239** | 1.24 | **16.0** |
-| 조작값 16스텝 | 0.654 | 7 | 126 | 0 | 0.531 | 2.10 | 19.1 |
-| 경유점 + PID | 0.909 | 4 | 20 | 11 | 0.342 | **0.11** | 20.4 |
+## Documentation
 
-**경로 품질 (세 방식이 모두 주차에 성공한 234회 평균)**
+The detailed documents are written in Korean.
 
-지표는 Li et al.(IEEE T-ITS 2022)의 비용 J = 0.01·∫(a² + v²ω²)dt + T와 운동 한계(표 I)를 기준으로 했습니다. 한계는 가속도 |a| ≤ 0.4 m/s², 조향각 |φ| ≤ 0.7 rad, 조향 속도 |ω| ≤ 0.5 rad/s이며, 후륜축 위치에서 10 Hz로 계산했습니다.
+| Document | Contents |
+|---|---|
+| [Architecture and modules](docs/architecture.md) | Every module, the internal architecture of the four trained models, labels and training, the decision cycle, run time |
+| [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
+| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, raw records |
+| [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
+| [Benchmark GIFs](docs/benchmark_gifs/README.md) | All 96 episodes (Same, seed 0) from above |
+| [Experiment notes](docs/experiments/) | DDP and CAA-Policy checkpoint evaluations, Euler and replanning sweep |
 
-| 지표 | 스플라인 계수 | 조작값 16스텝 | 경유점 + PID |
-|---|---|---|---|
-| 주행 시간 T (s) | **14.1** | 17.2 | 18.6 |
-| 비용 J | **14.3** | 17.7 | 18.8 |
-| 가속도 한계를 넘은 시간 비율 | 34.7% | 64.1% | **20.6%** |
-| 조향각 한계를 넘은 시간 비율 | **10.8%** | 32.1% | 20.8% |
-| 조향 속도 한계를 넘은 시간 비율 | **7.3%** | 28.6% | 23.1% |
-| 조향 속도 95% 값 (rad/s) | **0.69** | 2.14 | 2.02 |
-| 최고 속도 (m/s) | 2.50 | 2.62 | 1.41 |
+## Getting started
 
-스플라인 계수 방식이 성공률, 위치 정확도, 주행 시간, 조향의 부드러움에서 모두 가장 좋았습니다. 조작값 방식은 계획이 경로로 고정되지 않아 오차가 쌓입니다. 조향이 가장 크게 흔들렸고, 실패 대부분은 목표 칸 옆으로 벗어나 멈춘 경우였습니다. 경유점 + PID 방식은 방향 오차(AOE)가 가장 작고 가속이 부드러웠지만, PID가 목표 속도 5 km/h로 천천히 따라가서 느렸고 전진하는 동안 오른쪽으로 쏠리는 경향이 있었습니다. 이 쏠림은 학습 데이터에 없던 느린 주행 속도와 짧은 재계획 간격 때문으로 분석했고, 같은 조건의 모의 주행에서 재현됐습니다.
-
-Mild와 Large는 세 방식을 모두 재기 전에 측정을 멈췄기 때문에 위 표는 Same 384회만 보고합니다. 비교용 두 모델은 최종 시스템에 쓰지 않아 이 저장소에 넣지 않았습니다.
-
-**같은 출발점에서 세 방식의 실제 궤적** (CARLA 주행 기록으로 그림. 왼쪽부터 스플라인 계수, 조작값 16스텝, 경유점 + PID. 점선은 목표 칸)
-
-<p align="center"><img src="docs/demo/compare_all_success.gif" width="860" alt="세 방식 모두 성공"></p>
-
-<p align="center">칸 2-13, 출발점 3: 세 방식 모두 주차 성공 (APE 0.18 / 0.38 / 0.22 m, 시간 14.0 / 20.6 / 18.3 s)</p>
-
-<p align="center"><img src="docs/demo/compare_action_fail.gif" width="860" alt="조작값만 실패"></p>
-
-<p align="center">칸 2-13, 출발점 1: 조작값 방식만 실패 (목표에서 0.80 m 벗어나 정지). 스플라인 계수와 경유점은 성공</p>
-
-<p align="center"><img src="docs/demo/compare_waypoint_fail.gif" width="860" alt="경유점과 조작값 실패"></p>
-
-<p align="center">칸 3-11, 출발점 5: 스플라인 계수만 성공 (APE 0.06 m). 조작값과 경유점 방식은 다른 차와 충돌</p>
-
-## 구현
-
-### 모듈과 파일
-
-파일 경로는 `scripts/` 기준입니다.
-
-| 모듈 | 구분 | 파일 | 가중치 | 파라미터 수 |
-|---|---|---|---|---|
-| BEV 시맨틱 분할기 | 사전 학습, 고정 | `ddp_frontend/` | `weights/ddp_frontend.pt` (Release) | 108,319,459 |
-| 객체 검출기 | 사전 학습, 고정 | `open_frontend/models.py` | `weights/yolov8s-worldv2-carla.pt` | 12,759,880 |
-| 깊이 추정기 | 사전 학습, 고정 | `open_frontend/depth_models.py`, `third_party/UniDepth/` | 첫 실행 때 자동으로 받음 | 34,184,323 |
-| BEV 투영기 | 계산 | `structure_flow/bev_evidence.py`, `open_frontend/frontend.py`, `geometry.py`, `tracker.py` | | |
-| BEV 점유·움직임 추정 네트워크 | 학습 | `structure_flow/bev_refiner.py` | `weights/bev_refiner.pt` | 3,363,108 |
-| 보행자 추적기 | 계산 | `structure_flow/bev_perceived.py` (`People`) | | |
-| 주차 차량 점유 지도 | 계산 | `structure_flow/perceived_map.py` | | |
-| 통합 BEV 장면 표현 | 계산 | `structure_flow/bev_perceived.py`, `bev_truth.py` (격자 정의) | | |
-| 주차 궤적 생성기 | 학습, 고정 | `structure_flow/model.py`, `config.py`, `labels.py`, `model_server.py`, `plan_server.py`, `sync_flow/`, `k4_flow_solver/` | `weights/parking_model.pt` | 2,758,857 |
-| 충돌 없는 궤적 선택기 | 계산 | `structure_flow/scene_server.py` (`flow_plan`, `model_choice`) | | |
-| 경로 충돌 위험 예측기 | 학습 | `structure_flow/bev_arbiter.py`, `bev_arbiter_data.py` | `weights/arbiter.pt` | 756,019 |
-| 의도 조건부 회피 정책 | 학습 | `structure_flow/bev_flow.py`, `bev_flow_data.py`, `bev_flow_runtime.py` | `weights/avoidance_flow.pt` | 2,559,434 |
-| 주행 모드 전환기 | 규칙 | `structure_flow/supervisor.py` (`FlowDriver`), `relevance.py` (궤적을 따른 차의 위치 예측) | | |
-| 후보 동작 안전 필터 | 계산 | `structure_flow/evasion.py`, `safety.py` (차량 운동 모델) | | |
-| 경로 추종 제어기 | 계산 | `structure_flow/drive.py` (CARLA 주행 루프), `benchmark.py` (`Tracker`) | | |
-
-시스템 전체 파라미터는 약 1억 6,470만 개이고, 그중 이 저장소에서 학습한 것은 9,437,418개입니다. 실행은 네 개의 프로세스로 나뉩니다.
-
-| 프로세스 | 하는 일 | Python |
-|---|---|---|
-| `structure_flow/system_server.py` | 인식 전체, 경로 충돌 위험 예측기, 의도 조건부 회피 정책, 후보 동작 안전 필터 (GPU) | 3.11 |
-| `structure_flow/model_server.py` | 주차 궤적 생성기 (GPU) | 3.11 |
-| `structure_flow/scene_server.py` | 에피소드 장면 구성(주차 칸, 장애물, 보행자), 충돌 없는 궤적 선택기 | 3.11 |
-| `structure_flow/drive.py` | CARLA 클라이언트: 카메라, 주행 모드 전환기, 경로 추종 제어기 | 3.7 |
-
-### 학습
-
-이 저장소에서 학습한 모델은 네 개입니다. 주차 궤적 생성기는 앞에서 설명했고, 회피 능력을 더하는 동안 다시 학습하지 않았습니다. 나머지 모델의 학습에는 아래의 전문가가 쓰입니다.
-
-**전문가 (Expert, `training/teacher.py`)**
-
-시뮬레이터의 정답 정보(보행자의 위치와 앞으로의 경로, 장애물 위치)를 읽고, 결정마다 회피 의도와 0.8초 동작을 정하는 규칙 기반 전문가입니다. 학습 라벨을 만들 때만 쓰고, 시스템이 주행할 때는 쓰지 않습니다.
-
-**의도 조건부 회피 정책: 전문가 개입 DAgger (DAgger with Expert Intervention)**
-
-1. **수집 환경**은 벤치마크와 겹치지 않게 정했습니다. 목표 칸은 홀수 칸만 쓰며, 벤치마크의 16칸은 짝수 칸입니다. 장면은 학습용 8종(정면 접근, 정면 접근 2명, 장애물 사이 횡단, 후방 접근 + 횡단, 장애물 + 횡단, 장애물 + 정면 접근, 후진 중 후방 접근, 근접 정면 접근)을 씁니다. 출발점은 목표 칸 3~16 m 앞이고, 보행자와 장애물이 차의 진행선 0~1.3 m 안으로 오도록 범위를 넓혔습니다. 날씨는 DDP 평가의 3종(same, mild, large)을 돌아가며 쓰고, seed는 벤치마크와 따로 둡니다.
-2. **0회차**에서는 전문가가 회피 주행을 모두 맡아 시연 데이터를 모읍니다.
-3. **1회차부터**는 직전에 학습한 회피 정책이 운전하고, 전문가는 0.2초마다 정답 라벨만 붙입니다. 회피 주행 구간의 5분의 1은 전문가가 직접 운전하며, 회피 정책이 전문가 라벨과 다르게 5초 넘게 서 있으면 전문가가 넘겨받습니다.
-4. **데이터 정리**(`training/build_rows.py`)에서는 기록된 결정을 전문가 라벨이 붙은 학습 행으로 바꾸고, 벤치마크 칸과 벤치마크 장면의 에피소드를 모두 뺍니다. 전문가가 운전하다 주차하지 못한 에피소드도 뺍니다(0회차 208회 중 12회).
-5. 0~2회차의 595 에피소드에서 72,481행을 얻었습니다.
-6. **학습**(`bev_flow.py`)은 60에폭이며, 학습에 쓰지 않은 칸의 검증 점수(조향 오차 + 속도 오차 + 의도 오류율)가 가장 좋은 에폭을 씁니다. 인식 오차에 견디도록 행의 60%는 인식 BEV로, 나머지는 정답 BEV로 학습했습니다. 현재 조향각과 과거 궤적은 입력에서 가렸는데, 이 둘을 읽으면 모델이 직전 동작을 따라 하게 되기 때문입니다.
-
-**경로 충돌 위험 예측기**
-
-기록된 주행의 결정마다 "주차 궤적을 3초 따라가면 보행자·장애물과 부딪히는가"를 시뮬레이터 정보로 기하적으로 판정해 정답으로 썼습니다. 입력은 카메라로 만든 BEV뿐이고, 14에폭 학습했습니다(`bev_arbiter.py --blind-ready`). 학습 데이터는 같은 주차장의 개발용 주행 기록입니다. 벤치마크와 같은 목표 칸이 일부 들어 있지만 벤치마크 장면(장애물·보행자 배치)은 없습니다.
-
-**BEV 점유·움직임 추정 네트워크**
-
-수집한 에피소드의 정답 BEV(정적 점유, 동적 점유, 속도)로 학습했습니다(`bev_refiner.py`).
-
-## 실행
-
-### 준비
-
-1. **CARLA 0.9.11**을 받아 서버를 켭니다([CARLA 릴리스](https://github.com/carla-simulator/carla/releases/tag/0.9.11)).
-2. **BEV 시맨틱 분할기 가중치**(DDP 앞단, 434 MB)를 받습니다. git 파일 크기 한도를 넘어 [Release v1.0](https://github.com/kang-jun-mo12/dual-flow-parking/releases/tag/v1.0)에 올려 두었습니다. SHA-256은 `556bab3150757fe01c11f2d4cf0030183620727f545a1c2386cbfcc4738dfdd5`입니다.
+**Requirements**
+1. CARLA 0.9.11 ([release](https://github.com/carla-simulator/carla/releases/tag/0.9.11)).
+2. The BEV semantic segmenter weights (DDP front-end, 434 MB) from [Release v1.0](https://github.com/kang-jun-mo12/dual-flow-parking/releases/tag/v1.0); SHA-256 `556bab3150757fe01c11f2d4cf0030183620727f545a1c2386cbfcc4738dfdd5`.
 
    ```bash
    curl -L -o weights/ddp_frontend.pt https://github.com/kang-jun-mo12/dual-flow-parking/releases/download/v1.0/ddp_frontend.pt
    ```
 
-3. **Python 환경 두 개**를 준비합니다. 모델 프로세스는 Python 3.11(`requirements.txt`), CARLA 클라이언트는 Python 3.7(numpy, pillow)입니다. CARLA 0.9.11의 egg가 Python 3.7 전용이기 때문입니다.
+3. Two Python environments: Python 3.11 for the model processes (`requirements.txt`) and Python 3.7 for the CARLA client (numpy, pillow), since the CARLA 0.9.11 egg supports Python 3.7 only.
 
-객체 검출기 가중치와 깊이 추정기 코드는 저장소에 들어 있고, 깊이 추정기 가중치(131 MB)는 처음 실행할 때 Hugging Face에서 자동으로 받습니다.
+The object detector weights and the depth estimator code are in the repository; the depth estimator weights (131 MB) are downloaded from Hugging Face on the first run.
 
-### 주행
+**Drive one episode**
 
 ```bash
 export CARLA_EGG=path/to/carla-0.9.11-py3.7-win-amd64.egg PY311=python PY37=python3.7
-./run_system.sh runs/demo 2000          # 학습 장면 하나를 주행
+./run_system.sh runs/demo 2000          # drives one training scene
 ```
 
-결과는 `runs/demo/` 아래 에피소드 폴더의 `meta.json`(결과)과 `frames.json`(10 Hz 기록)에 남습니다. `WATCH=1`을 주면 서버 화면이 차를 위에서 따라갑니다.
-
-### 벤치마크
+**Run the obstacle benchmark**
 
 ```bash
-./run_benchmark.sh runs/bench/same same 2000              # 96회, 날씨 same
-python tools/bench_summary.py runs/bench/same             # 성공률, 사례별 결과
-python tools/bench_gifs.py runs/bench/same runs/bench/gif --named    # 에피소드마다 위에서 본 GIF
-ORACLE=1 ./run_benchmark.sh runs/oracle/same same 2000    # 전문가 주행: 모든 에피소드가 주차 가능한지 확인
-python tools/export_episodes.py runs/bench/same runs/bench/episodes.csv   # 에피소드별 결과 CSV
+./run_benchmark.sh runs/bench/same same 2000              # 96 episodes, Same weather
+python tools/bench_summary.py runs/bench/same             # success rate and per-case results
+python tools/bench_gifs.py runs/bench/same runs/bench/gif --named    # a top-down GIF per episode
 ```
 
-구성 요소 비교(ablation)는 같은 명령에 옵션만 더합니다.
+Ablation options and the training commands are in [Implementation and usage](docs/implementation.md); how to rerun the benchmark without obstacles is in [DDP parking benchmark without obstacles](docs/ddp_benchmark.md).
 
-```bash
-NOFLOW=1 ./run_benchmark.sh runs/abl_no_policy/same same 2000                        # 회피 정책 없음
-FLOW_RISK=rule FLOW_GATE_WALKERS=perceived ./run_benchmark.sh runs/abl_rule/same same 2000   # 위험 예측기 대신 규칙 판정
-SYSTEM_ARGS="--evade 0" ./run_benchmark.sh runs/abl_short/same same 2000             # 안전 필터 단기 검사만
-SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter/same same 2000        # 안전 필터 없음
-```
+## Third-party code and models
 
-### 학습
-
-```bash
-./run_collect.sh data/round0 0                              # 0회차: 전문가 주행
-./train_flow.sh train/flow0 data/round0                     # 회피 정책 학습
-./run_collect.sh data/round1 1 train/flow0/best.pt          # 1회차: 학습한 정책이 운전, 전문가가 라벨
-./train_flow.sh train/flow1 data/round0 data/round1
-./run_collect.sh data/round2 2 train/flow1/best.pt
-./train_flow.sh train/flow2 data/round0 data/round1 data/round2   # 최종 회피 정책
-./train_arbiter.sh train/risk data/round0 data/round1 data/round2  # 경로 충돌 위험 예측기
-```
-
-## 장애물 확장 DDP 주차 벤치마크
-
-회피 능력을 평가할 공개 벤치마크가 없어, DDP 평가의 틀에 보행자와 정적 장애물을 더해 만들었습니다. 정의는 `scripts/structure_flow/bench_scenes.py`, 실행은 `run_benchmark.sh`, 집계는 `tools/bench_summary.py`에 있습니다.
-
-### 구성
-
-DDP 평가와 같은 부분은 16개 목표 칸 × 출발점 6곳 = 96회, 주차 차량 배치(seed 66 + 칸 번호), 날씨 3종(same, mild, large)입니다. 성공 기준은 목표 칸 상자 안에 1초 이상 정지하는 것이고, 상자는 앞뒤 1 m, 옆 0.6 m, 방향 10도입니다.
-
-여기에 96회마다 아래 사례 하나를 넣었습니다. 사례 6종이 16회씩이며, 회피하는 시간이 더해지므로 제한 시간은 90초로 둡니다.
-
-| 사례 | 내용 |
-|---|---|
-| 측면 통과 보행자 | 차 진행선에서 2 m 옆을 통로를 따라 1.2 m/s로 걷는 보행자. ParkingScenes의 보행자 규칙을 그대로 씁니다. |
-| 횡단 보행자 | 처음부터 통로 가장자리에 서 있다가, 차가 4~6.5 m 앞까지 오면 통로를 가로질러 걷기 시작하는 보행자 |
-| 정면 접근 보행자 | 차 진행선에서 0.3~0.9 m 떨어져 차를 향해 걸어오는 보행자. 차가 서 있거나 곧게 물러나기만 하면 부딪히므로 옆으로 비켜야 합니다. |
-| 후방 접근 보행자 | 차 뒤에서 진행 방향으로 걸어와 주차 시작 구역을 지나가는 보행자(진행선에서 0.4~0.9 m). 후진 주차를 시작하기 전에 그 선을 벗어나야 합니다. |
-| 정적 장애물 | 통로 위의 장애물 하나. 중심이 차 진행선에서 0.8~1.3 m 떨어져 있어 가장자리가 차 폭 안에 걸리므로 돌아가야 합니다. 출발점은 목표 칸 16 m 앞입니다. |
-| 정적 장애물 + 횡단 보행자 | 위의 장애물과, 그 너머 통로 가장자리에 서 있다가 가로지르는 보행자 |
-
-<p align="center"><img src="docs/benchmark_cases.png" width="900" alt="벤치마크 사례 6종"></p>
-
-<p align="center">사례 6종의 실제 CARLA 화면입니다. 차 바로 위에서 가로 12 m 범위를 내려다봤고, 차의 앞이 위쪽입니다. 빨간 화살표는 보행자가 걸어가는 방향입니다. 정면 접근 보행자는 n13(칸 20), 나머지는 같은 목표 칸(칸 16)의 n00~n05입니다.</p>
-
-**보행자 규칙**
-
-보행자는 차에 반응하지 않고 정해진 직선을 일정한 속도로 걷습니다. 이 규칙은 어떤 방법을 평가하든 똑같이 적용됩니다.
-
-보행자는 장면을 떠나지 않습니다. 직선의 끝에 도착하면 차를 피해 주차장 바깥쪽으로 계속 걸어 나갑니다(`scenes.exit_route`). 먼저 통로를 따라 주차 줄이 끝나는 빈 띠(y −240 / −182.5)까지 간 뒤, 자기 쪽 바깥 둘레 통로(x 303 / 266.6, 바깥 주차 줄 뒤)로 꺾어 반대쪽 끝까지 걷고, 거기서 멈춥니다. 이 길은 통로와 주차 칸에서 떨어져 있습니다. 새로 더한 길(끝 빈 띠, 둘레 통로, 횡단 보행자가 걷는 선)이 주차 차량·장애물·가로등과 겹치지 않는 것을 96회의 실제 배치와 대조해 확인했고, 시드 0의 288회 주행에서 걷다가 막히거나 장면에서 빠진 보행자는 없었습니다.
-
-횡단 보행자는 갑자기 나타나지 않습니다. 처음부터 통로 가장자리(차 진행선에서 1.95 m)에 서 있다가, 차가 4~6.5 m 앞까지 오거나, 5초가 지난 뒤 차가 3초 동안 0.5 m도 다가오지 않으면 건너기 시작합니다. 두 번째 조건은 서 있는 사람을 보고 멈추거나 앞뒤로 움직이는 차 앞에서 사람이 끝없이 기다리지 않게 하려는 것입니다. 건넌 뒤에는 목표 칸 반대 방향으로 통로 가장자리를 따라 걸어 나갑니다. 서 있는 위치와 걷는 선은 범퍼선에서 1.1 m 안쪽이라, 가장 긴 주차 차량(6.27 m)의 앞부분과도 겹치지 않습니다.
-
-길을 영원히 막는 보행자는 없고, 장애물 옆에는 차가 지나갈 2.7 m를 항상 비워 둡니다. 정면 접근 보행자의 출발점은 주차장 안(끝 빈 띠)으로 제한했습니다. 보도에서 출발하면 연석을 넘지 못해 막히기 때문입니다. 이전 규칙(보행자가 직선 끝에서 장면에서 사라지고, 횡단 보행자는 차가 다가오면 나타남)은 `BENCH_EXIT=0`으로 재현할 수 있습니다.
-
-**주차 가능 여부 확인**
-
-이전 규칙의 벤치마크에서는 보행자 사례 64회와 정적 장애물 사례 32회를 전문가가 주행해 모두 주차할 수 있음을 확인했습니다. `tools/bench_verify.py`는 전문가가 주차하지 못한 배치를 다음 seed로 다시 뽑는 도구이며, 최종 벤치마크에 다시 뽑은 에피소드는 없습니다. 지금 규칙에서는 전문가 주행으로 33칸을 확인했고(모두 주차, 보행자가 막히거나 사라진 경우 0), 이 시스템이 시드 3개의 864회 중 851회를 주차했습니다. 96칸 전부를 전문가로 다시 확인하지는 않았습니다.
-
-**학습 데이터와의 분리**
-
-벤치마크는 짝수 목표 칸을 쓰고, 회피 정책의 학습 데이터는 홀수 칸에서만 모았습니다. 벤치마크 장면은 어떤 모델의 학습에도 쓰지 않았습니다.
-
-### 결과
-
-날씨마다 96회를 회피 정책의 샘플링 시드 3개(0, 1, 2)로 재서 합쳤습니다. 시드는 Flow의 노이즈만 바꾸고, 장면(보행자·장애물 배치, 주차 차량)과 모델은 그대로입니다. 성공은 목표 칸 상자 안에 멈춘 회수이고, 주차 시간과 오차는 성공한 회차의 평균입니다.
-
-| 사례 | Same | Mild | Large |
-|---|---|---|---|
-| 측면 통과 보행자 | 47/48 | 47/48 | 46/48 |
-| 횡단 보행자 | 48/48 | 48/48 | 48/48 |
-| 정면 접근 보행자 | 48/48 | 46/48 | 48/48 |
-| 후방 접근 보행자 | 48/48 | 46/48 | 48/48 |
-| 정적 장애물 | 48/48 | 48/48 | 48/48 |
-| 정적 장애물 + 횡단 보행자 | 47/48 | 47/48 | 45/48 |
-| **전체** | **286/288 (99.3%)** | **282/288 (97.9%)** | **283/288 (98.3%)** |
-
-| 지표 | Same | Mild | Large |
-|---|---|---|---|
-| 충돌 | 2 | 4 | 5 |
-| 정체 · 시간 초과 | 0 · 0 | 1 · 1 | 0 · 0 |
-| 평균 주차 시간 | 35.8 s | 35.9 s | 35.5 s |
-| 목표 위치 오차 평균 | 0.33 m | 0.32 m | 0.33 m |
-| 방향 오차 평균 | 0.57° | 0.61° | 0.65° |
-| 회피 정책이 운전한 시간 비율 | 55% | 56% | 55% |
-
-| 날씨 | 시드 0 | 시드 1 | 시드 2 | 평균 ± 표준편차 |
-|---|---|---|---|---|
-| Same | 96/96 | 95/96 | 95/96 | 95.3 ± 0.6 |
-| Mild | 94/96 | 95/96 | 93/96 | 94.0 ± 1.0 |
-| Large | 95/96 | 94/96 | 94/96 | 94.3 ± 0.6 |
-| **전체** | 285/288 | 284/288 | 282/288 | **851/864 (98.5%)** |
-
-**사례별 평균 주차 시간 (성공한 회차, 시드 3개)**
-
-| 사례 | Same | Mild | Large |
-|---|---|---|---|
-| 측면 통과 보행자 | 29.7 s | 31.5 s | 29.6 s |
-| 횡단 보행자 | 28.3 s | 27.7 s | 28.9 s |
-| 정면 접근 보행자 | 40.1 s | 39.7 s | 38.7 s |
-| 후방 접근 보행자 | 44.8 s | 45.6 s | 44.8 s |
-| 정적 장애물 | 32.3 s | 31.5 s | 32.5 s |
-| 정적 장애물 + 횡단 보행자 | 39.6 s | 40.1 s | 38.2 s |
-
-864회 중 실패한 13회는 다음과 같습니다. n은 벤치마크 에피소드 번호입니다.
-
-- **보행자 충돌 6회**: 측면 통과 보행자 4회와 후방 접근 보행자 2회입니다. 측면 통과 4회 중 3회(Mild 시드 2, Large 시드 1·2의 n25)는 차가 서 있을 때 옆을 지나던 보행자가 차에 닿은 충돌입니다. 후방 접근 2회는 Mild n4(시드 0·2)이며, 시드 0에서는 주차장 끝에서 천천히 후진하다(−0.4 m/s) 뒤쪽 옆에서 걸어온 보행자와 부딪혔습니다.
-- **장애물 충돌 4회**: Large n54의 라바콘(시드 0·1·2 모두)과 Same 시드 2 n5의 우체통입니다. Large n54에서는 출발점 3.6 m 앞, 진행선에서 1.0 m 옆의 라바콘에 출발 2초 만에 부딪혔습니다. 시드를 바꿔도 매번 실패했으므로, 샘플링보다는 Large 날씨에서 출발점 바로 앞의 라바콘을 인식하는 데 한계가 있다고 봅니다. 같은 칸을 Same·Mild에서는 모든 시드에서 주차했습니다.
-- **주차 차량 충돌 1회**: Mild 시드 2의 n75(정면 접근 보행자)입니다.
-- **정체 1회, 시간 초과 1회**: Mild 시드 0의 n78은 장애물과 보행자를 피한 뒤 목표 칸 3.6 m 앞에서 멈춰 정체로 끝났고, 이때 보행자는 21 m 밖에 있었습니다. Mild 시드 1의 n13(정면 접근 보행자)은 90초를 넘겼습니다.
-
-결과를 해석할 때 몇 가지를 함께 봐야 합니다. 시스템은 보이는 사람이 통로 가장자리에 서 있으면 대개 멈춰서 기다립니다. 시드 0에서 건너기 시작한 횡단 보행자 95명 중 68명은 차가 다가오지 않아서(앞의 3초 규칙) 건너기 시작했고, 이 때문에 정적 장애물 + 횡단 보행자의 주차 시간이 긴 편입니다. 날씨에 따라 인식 결과가 달라져도 성공률(97.9~99.3%)과 정확도는 거의 그대로였습니다. 한편 이 벤치마크의 보행자는 차에 반응하지 않습니다. 차에 반응해 멈추거나 비키는 보행자는 앞으로 다룰 과제입니다.
-
-보행자가 직선 끝에서 사라지던 이전 규칙에서는 시드 0 기준 Same 94/96, Mild 92/96, Large 93/96(합계 279/288, 96.9%)이었습니다. 그때 실패 9회는 모두 서 있는 차에 보행자가 닿은 충돌이었고, 그중 6회가 후방 접근 보행자였습니다.
-
-### 구성 요소 비교 (Same)
-
-모듈을 하나씩 빼거나 바꾸고 같은 벤치마크를 Same 날씨에서 쟀습니다. 이 시스템과 마찬가지로 회피 정책(회피 정책이 없는 구성은 주차 모델)의 샘플링 시드 3개로, 시드마다 96회입니다. 날씨에 대한 견고성은 앞의 전체 시스템 결과가 보여 주므로, 구성 요소 비교는 각 모듈의 역할을 가려내는 데 집중해 한 날씨로 했습니다. 아직 끝나지 않은 측정은 "측정 중"으로 표시했습니다.
-
-| 구성 | 시드 0 | 시드 1 | 시드 2 | 합계 |
-|---|---|---|---|---|
-| **이 시스템** | **96/96** | **95/96** | **95/96** | **286/288 (99.3%)** |
-| 위험 예측기 대신 규칙 판정 (보행자는 인식, 장애물은 실제 위치·크기) | 95/96 | 96/96 | 측정 중 | |
-| 후보 동작 안전 필터를 단기 검사(1.3초)만 | 94/96 | 측정 중 | 측정 중 | |
-| 후보 동작 안전 필터 없음 | 82/96 | 측정 중 | 측정 중 | |
-| 회피 정책 DAgger 없이 (0회차 전문가 데이터만) | 69/96 | 70/96 | 68/96 | 207/288 (71.9%) |
-| 회피 정책 없음 (주차 궤적 생성기만) | 21/96 | 22/96 | 21/96 | 64/288 (22.2%) |
-| 주차·회피를 한 모델로 (아래 절) | 18/96 | 19/96 | 17/96 | 54/288 (18.8%) |
-
-아래 두 표는 시드 0의 상세 결과입니다.
-
-| 구성 | 성공 | 충돌 | 시간 초과 | 정체 | 평균 주차 시간 | 위치 오차 | 방향 오차 |
-|---|---|---|---|---|---|---|---|
-| **이 시스템** | **96/96 (100%)** | 0 | 0 | 0 | 36.0 s | 0.32 m | 0.60° |
-| 위험 예측기 대신 규칙 판정 | 95/96 (99.0%) | 1 | 0 | 0 | 35.8 s | 0.32 m | 0.55° |
-| 후보 동작 안전 필터를 단기 검사만 | 94/96 (97.9%) | 1 | 0 | 1 | 34.9 s | 0.33 m | 0.56° |
-| 후보 동작 안전 필터 없음 | 82/96 (85.4%) | 14 | 0 | 0 | 33.8 s | 0.32 m | 0.58° |
-| 회피 정책 DAgger 없이 | 69/96 (71.9%) | 22 | 1 | 4 | 33.4 s | 0.35 m | 0.57° |
-| 회피 정책 없음 | 21/96 (21.9%) | 75 | 0 | 0 | 18.0 s | 0.27 m | 1.04° |
-| 주차·회피를 한 모델로 | 18/96 (18.8%) | 35 | 26 | 16 | 55.3 s | 0.46 m | 1.78° |
-
-| 사례 (시드 0) | 이 시스템 | 규칙 판정 | 필터 단기 검사만 | 필터 없음 | DAgger 없이 | 회피 정책 없음 | 한 모델 |
-|---|---|---|---|---|---|---|---|
-| 측면 통과 보행자 | 16/16 | 16/16 | 15/16 | 16/16 | 16/16 | 14/16 | 4/16 |
-| 횡단 보행자 | 16/16 | 16/16 | 16/16 | 16/16 | 15/16 | 0/16 | 4/16 |
-| 정면 접근 보행자 | 16/16 | 16/16 | 16/16 | 16/16 | 12/16 | 2/16 | 0/16 |
-| 후방 접근 보행자 | 16/16 | 16/16 | 16/16 | 2/16 | 0/16 | 0/16 | 0/16 |
-| 정적 장애물 | 16/16 | 16/16 | 16/16 | 16/16 | 16/16 | 4/16 | 5/16 |
-| 정적 장애물 + 횡단 보행자 | 16/16 | 15/16 | 15/16 | 16/16 | 10/16 | 1/16 | 5/16 |
-
-**위험 예측기 대신 규칙 판정.** 경로 충돌 위험 예측기가 내는 보행자·장애물 위험 확률 자리에, 이 예측기의 학습 라벨을 만든 규칙의 판정(1/0)을 넣었습니다. 규칙은 주차 경로를 따라 3초 동안 차가 지날 자리와 대상이 0.25 m 안으로 겹치는지를 봅니다. 넘겨주기 기준과 주차 재개 방식은 그대로이고, 보행자는 이 시스템과 같은 인식 결과(보행자 추적기)를, 장애물은 시뮬레이터의 실제 위치·크기를 씁니다. 결과는 이 시스템과 거의 같았습니다(시드 0의 실패 1회는 라바콘 충돌, 시드 1은 96/96). 규칙을 실제로 쓰려면 장애물을 객체 단위로 검출·추적하는 모듈이 더 필요하지만, 위험 예측기는 카메라 BEV만으로 같은 수준의 판단을 합니다.
-
-**후보 동작 안전 필터.** 필터를 빼면 후방 접근 보행자 16회 중 14회에서, 차가 움직이는 중에(13회) 뒤에서 온 보행자와 부딪혔고, 다른 사례는 모두 주차했습니다. 단기 검사(1.3초)만 남겨도 후방 접근 보행자는 16회 모두 주차해(전체 94/96), 이 충돌을 막는 것이 단기 검사임을 알 수 있습니다. 단기 검사만으로 실패한 2회(서 있는 차에 측면 통과 보행자가 닿은 충돌 1회, 정체 1회)는 4초 앞까지 보는 이 시스템에서는 주차했습니다.
-
-**회피 정책 없음.** 주차 궤적 생성기만으로는 진행선 옆을 지나가는 측면 통과 보행자만 대부분 피했습니다. 진행선을 가로지르거나 막는 보행자와 장애물에는 거의 모두 부딪혔습니다(시드 0에서 보행자 50회, 장애물 25회). 시드 1·2도 22/96, 21/96으로 같은 양상이었습니다.
-
-**DAgger 없이.** 전문가가 직접 주행한 0회차 데이터만으로 학습한 회피 정책입니다. 0회차에 모은 208회 중 전문가가 성공한 196회를 썼습니다(학습 행 생성기가 전문가가 실패한 12회를 뺍니다). 이 시스템의 회피 정책은 여기에 정책이 직접 주행한 1~2회차를 더한 595회로 학습했습니다. DAgger 없이 학습한 정책은 시드 0에서 후방 접근 보행자 16회를 모두 실패했고, 그중 15회가 서 있는 채로 뒤에서 온 보행자와 부딪힌 충돌이었습니다. 시드 1·2에서도 후방 접근 보행자는 각각 1회만 주차했습니다. 정책이 직접 주행하며 모은 데이터(DAgger)가 이 장면을 해결한 것입니다.
-
-성공한 회차만으로 평균을 냈으므로, 성공이 적은 구성은 쉬운 회차만 남아 주차 시간과 오차가 짧거나 작게 나올 수 있습니다.
-
-### 비교: 주차와 회피를 한 모델로 학습한 경우
-
-주차 궤적 생성기와 의도 조건부 회피 정책으로 나누지 않고 주차와 회피를 모델 하나로 학습하면 어떻게 되는지, 같은 벤치마크(Same 96회)로 쟀습니다.
-
-**단일 모델의 구성**
-
-입력은 의도 조건부 회피 정책과 같습니다. 통합 BEV 장면 표현에서 그린 12채널 BEV 격자(320 × 200, 0.1 m), 목표 칸, 차 상태를 받습니다. 구조는 주차 궤적 생성기와 같은 Flow 매칭 헤드와 궤적 표현(궤적 구조 + 스플라인 계수)을 쓰고, BEV 인코더만 격자를 읽는 CNN(stride 8, 40 × 25 토큰)으로 바꿨습니다.
-
-데이터는 모두 63,331개 창입니다. 주차 51,770개는 주차 궤적 생성기와 같은 전문가 주차 궤적 800개이고, 정적 점유는 데이터셋의 정답 BEV에서 가져왔습니다. 회피 11,561개는 0회차(전문가가 직접 주행)의 208회 중 학습 창이 나온 206회입니다. 회피 정책의 0회차와 같은 장면이지만, 단일 모델에는 전문가가 실패한 에피소드 10회도 함께 넣었습니다(회피 정책은 이를 빼고 196회).
-
-학습은 주차 궤적 생성기와 같은 목적함수로 50에폭 했고, 검증 손실이 가장 낮은 36에폭 모델을 썼습니다. 회피 창은 3배 자주 뽑았습니다. 실행할 때 인식은 이 시스템과 같습니다(BEV 투영기, BEV 점유·움직임 추정 네트워크, 보행자 추적기, 주차 차량 점유 지도). 0.2초마다 다시 계획하고, 후보 궤적은 후보 동작 안전 필터와 같은 규칙으로 거릅니다. 경로 충돌 위험 예측기와 주행 모드 전환기는 없습니다.
-
-**결과 (Same 96회, 시드 0)**
-
-| 지표 | 단일 모델 | 이 시스템 |
-|---|---|---|
-| 성공 | 18/96 (18.8%) | 96/96 (100%) |
-| 충돌 | 35 (보행자 27, 주차 차량 5, 연석 2, 장애물 1) | 0 |
-| 시간 초과 (90초) | 26 | 0 |
-| 정체 | 16 | 0 |
-| 목표 칸 밖 정차 | 1 | 0 |
-| 평균 주차 시간 (성공) | 55.3 s | 36.0 s |
-| 목표 위치 오차 평균 | 0.46 m | 0.32 m |
-| 방향 오차 평균 | 1.78° | 0.60° |
-
-보행자 충돌 27회 중 24회는 차가 서 있을 때 일어났습니다. 다가오는 보행자를 비켜 가지 못하고 선 채로 부딪혔으며, 정면 접근과 후방 접근 사례에서는 한 번도 성공하지 못했습니다. 시간 초과와 정체 42회 중 7회는 목표 칸 2 m 안까지 왔지만 주차를 마치지 못했고, 32회는 목표 칸에서 4 m 넘게 떨어진 곳에서 멈췄습니다. 주차 모델의 샘플링 시드를 바꾼 시드 1·2에서도 19/96, 17/96이었고, 이전 규칙의 벤치마크에서도 18/96이었습니다.
-
-이 비교에는 두 가지 차이가 있습니다. 첫째, 회피 데이터가 같지 않습니다. 이 시스템의 회피 정책은 0~2회차 595회로 학습했지만 단일 모델은 0회차 206회만 썼습니다. 0회차만으로 학습한 회피 정책(DAgger 없이, 196회)은 위 표에서 69/96입니다. 둘째, 단일 모델의 주차 데이터는 정답 BEV로 학습했지만 실행할 때는 인식 BEV를 받습니다. 또 시드 하나로 학습한 모델 하나의 결과이며, 이 기준선의 코드는 이 저장소에 넣지 않았습니다.
-
-### 측정 기록
-
-위 결과의 측정을 모두 [results/obstacle_benchmark/](results/obstacle_benchmark/)에 올려 두었습니다. 시드 0은 파일 이름에 시드가 없고, 시드 1·2는 `_seed1`, `_seed2`가 붙습니다.
-
-| 측정 | 에피소드별 결과 | 전체 기록 |
-|---|---|---|
-| 이 시스템, Same (시드 0 · 1 · 2) | `final_system_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/final_system_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
-| 이 시스템, Mild (시드 0 · 1 · 2) | `final_system_mild.csv`, `_seed1.csv`, `_seed2.csv` | `raw/final_system_mild.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
-| 이 시스템, Large (시드 0 · 1 · 2) | `final_system_large.csv`, `_seed1.csv`, `_seed2.csv` | `raw/final_system_large.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
-| 위험 예측기 대신 규칙 판정 (시드 0 · 1) | `rule_risk_same.csv`, `_seed1.csv` | `raw/rule_risk_same.tar.gz`, `_seed1.tar.gz` |
-| 안전 필터 단기 검사만 (시드 0) | `filter_short_check_same.csv` | `raw/filter_short_check_same.tar.gz` |
-| 안전 필터 없음 (시드 0) | `no_safety_filter_same.csv` | `raw/no_safety_filter_same.tar.gz` |
-| 회피 정책 DAgger 없이 (시드 0 · 1 · 2) | `without_dagger_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/without_dagger_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
-| 회피 정책 없음 (시드 0 · 1 · 2) | `no_avoidance_policy_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/no_avoidance_policy_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
-| 주차·회피를 한 모델로 (시드 0 · 1 · 2) | `single_model_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/single_model_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
-
-에피소드별 결과(CSV)에는 96회 각각의 사례, 결과, 주차 시간, 위치·방향 오차, 충돌 상대, 충돌 때 차가 서 있었는지, 회피 정책이 운전한 비율, 보행자와의 최소 거리가 들어 있고, `tools/export_episodes.py`로 만들었습니다. 전체 기록(tar.gz)에는 에피소드마다 `meta.json`(장면, 결과, 보행자 경로), `frames.json`(0.1초마다 차·보행자 위치와 속도, 운전 모드, 넘겨주기 판단), `plans.npz`(주차 궤적 생성기의 계획), `measurements/`(DDP 형식 프레임 기록)와 측정 로그가 들어 있습니다. 카메라 영상은 넣지 않았습니다. 풀면 `same/`(또는 `mild/`, `large/`, 시드 반복은 `same_seed1/` 같은 이름) 폴더가 나오며, 여기에 `tools/bench_summary.py`와 `tools/bench_gifs.py`를 그대로 쓸 수 있습니다.
-
-### 96회 주행 영상
-
-[docs/benchmark_gifs/](docs/benchmark_gifs/README.md)에 이 시스템의 Same 96회(시드 0)를 위에서 내려다본 GIF로 모두 올려 두었습니다. 사례별로 묶었고, 파일 이름에 결과·사례·칸 번호가 들어 있습니다. 실제 주행 기록(`frames.json`)으로 그렸으며 `tools/bench_gifs.py --named`로 다시 만들 수 있습니다. 영상 안의 글자와 파일 이름은 영어입니다.
+- The BEV semantic segmenter is the perception front-end of the public DDP checkpoint, used frozen.
+- `third_party/UniDepth/` is the unmodified `unidepth` package of [UniDepth](https://github.com/lpiccinelli-eth/UniDepth) (CC BY-NC 4.0); see [its note](third_party/UniDepth/SOURCE.md).
+- The object detector is a YOLO-World v2 model with open-vocabulary prompts.
+- The parking trajectory generator can be retrained with [model-factory](https://github.com/kang-jun-mo12/model-factory) (`models/K12_drop40_s1`).
