@@ -77,6 +77,13 @@ TOP_WIDTH = float(os.environ.get('TOP_VIEW_WIDTH', '20') or 20)
 if TOP_WIDTH != 20.:
     TOP_SIZE = (max(500, int(round(50*TOP_WIDTH))), max(800, int(round(80*TOP_WIDTH))))
 TOP_FOV = 2*math.degrees(math.atan(TOP_WIDTH/2/TOP_HEIGHT))
+# CHASE_VIEW=back,up,pitch (m, m, deg; 1 = 8,10,-40): video only, a wide camera behind and above the car that follows it;
+# while the car reverses into the slot (parking mode, not backing away in avoidance) it swings round to the front, looking back
+_chase = os.environ.get('CHASE_VIEW', '')
+CHASE = [float(v) for v in ('8,10,-40' if _chase == '1' else _chase).split(',')] if _chase else None
+CHASE_HOLD, CHASE_RATE, CHASE_EASE = .5, 120., 2.5   # gear held 0.5 s before it swings; at most 120 deg/s, eased
+CHASE_SIZE, CHASE_FOV = (1200, 500), 90.
+CHASE_FRONT = os.environ.get('CHASE_FRONT') == '1'     # the camera in front looking back all the time (a walker from behind)
 # ODOMETRY (robustness to localisation error): the system gets the ego pose from wheel odometry and a yaw-rate sensor,
 # integrated from the start pose - the goal is known relative to the start once, the simulator's pose never again.
 # The simulator's pose stays for the scene, the outcome and the log. ODOMETRY=scale,bias,gyro_sd,speed_sd: wheel speed
@@ -222,6 +229,8 @@ class Collector:
         self.image_names = list(CAMERAS)+([DEPTH[c] for c in CAMERAS] if args.depth else [])
         if os.environ.get('TOP_VIEW'):      # video only: a camera looking straight down over the BEV's 32 x 20 m
             self.image_names.append('camera_top')
+        if CHASE:
+            self.image_names.append('camera_chase')
         for name in self.image_names+['imu', 'gnss']:
             if name in ('imu', 'gnss'):
                 bp, transform = self.library.find('sensor.other.'+name), carla.Transform()
@@ -235,10 +244,20 @@ class Collector:
                     bp.set_attribute('image_size_y', str(TOP_SIZE[1]))
                     bp.set_attribute('fov', str(TOP_FOV))
                     transform = carla.Transform(carla.Location(z=TOP_HEIGHT), carla.Rotation(pitch=-90.))
+                elif name == 'camera_chase':
+                    bp.set_attribute('image_size_x', str(CHASE_SIZE[0]))
+                    bp.set_attribute('image_size_y', str(CHASE_SIZE[1]))
+                    bp.set_attribute('fov', str(CHASE_FOV))
+                    if bp.has_attribute('motion_blur_intensity'):    # no smear while it swings round the car
+                        bp.set_attribute('motion_blur_intensity', '0')
+                    transform = self.ego.get_transform()     # not attached: chase_follow moves it every tick
                 else:
                     x, y, z, yaw = MOUNTS[CAMERA_OF.get(name, name)]
                     transform = carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=yaw))
-            sensor = world.spawn_actor(bp, transform, attach_to=self.ego)
+            if name == 'camera_chase':
+                sensor = self.chase_camera = world.spawn_actor(bp, transform)
+            else:
+                sensor = world.spawn_actor(bp, transform, attach_to=self.ego)
             self.queues[name] = queue.Queue()
             sensor.listen(self.queues[name].put)
             self.sensors.append(sensor)
@@ -253,17 +272,33 @@ class Collector:
         self.flow = supervisor.FlowDriver(args.flow_port, args.flow_authkey) if args.flow_port else None
         self.pool = ThreadPoolExecutor(6)
 
+    def chase_follow(self, transform, reverse, reset=False):
+        """CHASE_VIEW: put the video camera for the next frame behind the car, or in front of it looking back while it
+        reverses in parking mode; a gear held CHASE_HOLD s swings it round the car, eased, at most CHASE_RATE deg/s."""
+        if reset:
+            self.chase_side, self.chase_held, self.chase_angle = CHASE_FRONT, 0., 180. if CHASE_FRONT else 0.
+        reverse = reverse or CHASE_FRONT
+        dt = 1./FPS
+        self.chase_held = self.chase_held+dt if reverse != self.chase_side else 0.
+        if self.chase_held >= CHASE_HOLD:
+            self.chase_side, self.chase_held = reverse, 0.
+        gap = (180. if self.chase_side else 0.)-self.chase_angle
+        self.chase_angle += max(-CHASE_RATE*dt, min(CHASE_RATE*dt, gap*min(1., CHASE_EASE*dt)))
+        back, up, pitch = CHASE
+        a = math.radians(transform.rotation.yaw+self.chase_angle)
+        where = carla.Location(transform.location.x-back*math.cos(a), transform.location.y-back*math.sin(a), transform.location.z+up)
+        self.chase_camera.set_transform(carla.Transform(where, carla.Rotation(pitch=pitch, yaw=math.degrees(a))))
+
     def tick(self, images_needed=True):
         """World tick; the camera images of this frame only when needed (the others are dropped later)."""
         frame = self.world.tick(120.)
         images = {}
-        if not images_needed:
-            return images
         for name, q in self.queues.items():
-            item = q.get(timeout=60.)
-            while item.frame < frame:
+            if images_needed or name == 'camera_chase':      # the video camera every tick
                 item = q.get(timeout=60.)
-            images[name] = item
+                while item.frame < frame:
+                    item = q.get(timeout=60.)
+                images[name] = item
         return images
 
     def ask(self, message, payload=None):
@@ -472,6 +507,8 @@ class Collector:
             tick_seconds += time.time()-t0
             transform, velocity = self.ego.get_transform(), self.ego.get_velocity()
             applied = self.ego.get_control()     # the control that drove into this frame (what CAA records)
+            if CHASE:
+                self.chase_follow(transform, step >= 0 and bool(applied.reverse) and not flowing, step < 0)
             yaw = math.radians(transform.rotation.yaw)
             centre = (transform.location.x, transform.location.y)
             rear = [centre[0]-REAR_OFFSET*math.cos(yaw), centre[1]-REAR_OFFSET*math.sin(yaw), yaw]
@@ -608,9 +645,15 @@ class Collector:
                 control = tracker.control(np.array(s_rear), abs(s_speed))
                 track_steer = control.steer
             self.ego.apply_control(control)
+            if CHASE and args.images:       # the video camera at 30 Hz (every tick), JPEG
+                item = images['camera_chase']
+                a = np.frombuffer(item.raw_data, np.uint8).reshape(item.height, item.width, 4)[:, :, 2::-1].copy()
+                futures.append(self.pool.submit(save_jpg, a, os.path.join(folder, 'camera_chase', '%05d.jpg' % step)))
             if step % 3 == 0:
                 index = step//3
                 for cam in (self.image_names if args.images else ()):
+                    if cam == 'camera_chase':
+                        continue
                     item = images[cam]
                     # RGB as is; depth in CARLA's raw R+256G+65536B encoding, which the CAA / DDP loaders decode
                     a = np.frombuffer(item.raw_data, np.uint8).reshape(item.height, item.width, 4)[:, :, 2::-1].copy()
@@ -825,6 +868,11 @@ def save_json(data, path):
 def save_png(array, path):
     from PIL import Image
     Image.fromarray(array).save(path, compress_level=6)
+
+
+def save_jpg(array, path):
+    from PIL import Image
+    Image.fromarray(array).save(path, quality=92)
 
 
 def main():

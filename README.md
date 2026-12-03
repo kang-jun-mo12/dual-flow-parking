@@ -4,19 +4,19 @@
 
 [한국어 README](README.ko.md)
 
-<p align="center"><img src="docs/demo/carla_obstacle.gif" width="880" alt="CARLA run: static obstacle + crossing pedestrian"></p>
+<p align="center"><img src="docs/demo/carla_obstacle.webp" width="880" alt="CARLA run: static obstacle + crossing pedestrian"></p>
 
-<p align="center">Static obstacle + crossing pedestrian (benchmark n05, 2× speed)</p>
+<p align="center">Static obstacle + crossing pedestrian (benchmark n05, avoidance policy seed 1, 2× speed)</p>
 
-<p align="center"><img src="docs/demo/carla_pedestrian.gif" width="880" alt="CARLA run: pedestrian approaching from behind"></p>
+<p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA run: pedestrian approaching from behind"></p>
 
-<p align="center">Pedestrian approaching from behind (benchmark n09, 2× speed)</p>
+<p align="center">Pedestrian approaching from behind (benchmark n14, 2× speed)</p>
 
-<p align="center"><img src="docs/demo/carla_prop.gif" width="880" alt="CARLA run: static obstacle"></p>
+<p align="center"><img src="docs/demo/carla_prop.webp" width="880" alt="CARLA run: static obstacle"></p>
 
 <p align="center">Static obstacle (benchmark n12, 2× speed)</p>
 
-<p align="center"><img src="docs/demo/carla_headon.gif" width="880" alt="CARLA run: head-on pedestrian"></p>
+<p align="center"><img src="docs/demo/carla_headon.webp" width="880" alt="CARLA run: head-on pedestrian"></p>
 
 <p align="center">Head-on pedestrian (benchmark n13, 2× speed)</p>
 

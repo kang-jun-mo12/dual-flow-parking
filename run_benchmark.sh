@@ -7,7 +7,7 @@
 #   EPISODES.json a JSON list of episode numbers 0..95 (default: all 96)
 #   ORACLE=1      the privileged teacher (training/teacher.py, reads the simulator's objects) drives every take-over
 #                 instead of the avoidance Flow: the check that every episode can be parked (tools/bench_verify.py)
-#   IMAGES=1      also save the 6 camera images at 10 Hz (camera_*/NNNN.png; TOP_VIEW=1 adds a camera from above)
+#   IMAGES=1      also save the 6 camera images at 10 Hz (camera_*/NNNN.png; TOP_VIEW=1 adds a camera from above, CHASE_VIEW=1 one behind and above the car, CHASE_FRONT=1 keeps it in front looking back)
 # Ablations (README, the component comparison):
 #   NOFLOW=1                   no avoidance policy: the parking trajectory generator alone (no system server)
 #   SYSTEM_ARGS="--evade 0"    the candidate action safety filter's short check only; "--evade -1": no filter

@@ -4,19 +4,19 @@
 
 [English README](README.md)
 
-<p align="center"><img src="docs/demo/carla_obstacle.gif" width="880" alt="CARLA 주행: 정적 장애물 + 횡단 보행자"></p>
+<p align="center"><img src="docs/demo/carla_obstacle.webp" width="880" alt="CARLA 주행: 정적 장애물 + 횡단 보행자"></p>
 
-<p align="center">정적 장애물 + 횡단 보행자 (벤치마크 n05, 2배속)</p>
+<p align="center">정적 장애물 + 횡단 보행자 (벤치마크 n05, 회피 정책 시드 1, 2배속)</p>
 
-<p align="center"><img src="docs/demo/carla_pedestrian.gif" width="880" alt="CARLA 주행: 후방 접근 보행자"></p>
+<p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA 주행: 후방 접근 보행자"></p>
 
-<p align="center">후방 접근 보행자 (벤치마크 n09, 2배속)</p>
+<p align="center">후방 접근 보행자 (벤치마크 n14, 2배속)</p>
 
-<p align="center"><img src="docs/demo/carla_prop.gif" width="880" alt="CARLA 주행: 정적 장애물"></p>
+<p align="center"><img src="docs/demo/carla_prop.webp" width="880" alt="CARLA 주행: 정적 장애물"></p>
 
 <p align="center">정적 장애물 (벤치마크 n12, 2배속)</p>
 
-<p align="center"><img src="docs/demo/carla_headon.gif" width="880" alt="CARLA 주행: 정면 접근 보행자"></p>
+<p align="center"><img src="docs/demo/carla_headon.webp" width="880" alt="CARLA 주행: 정면 접근 보행자"></p>
 
 <p align="center">정면 접근 보행자 (벤치마크 n13, 2배속)</p>
 
