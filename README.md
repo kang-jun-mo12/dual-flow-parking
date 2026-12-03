@@ -43,7 +43,7 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 |---|---|---|---|---|
 | **DFP full system** | **286/288 (99.3%)** | **282/288 (97.9%)** | **283/288 (98.3%)** | **851/864 (98.5%)** |
 | Our parking trajectory generator + yield rule | 50/288 (17.4%) | – | – | – |
-| DDP public checkpoint + yield rule (seed 0) | 28/96 (29.2%) | – | – | – |
+| DDP public checkpoint + yield rule | 85/288 (29.5%) | – | – | – |
 
 The ablation was run in the Same weather with the same three seeds. Without the avoidance policy (parking trajectory generator only) the success rate drops to 22.2%, and a single model trained for both parking and avoidance reaches 18.8%. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the full comparison.
 
