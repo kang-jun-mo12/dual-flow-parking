@@ -95,7 +95,7 @@ DDP 평가와 같은 부분은 16개 목표 칸 × 출발점 6곳 = 96회, 주�
 
 ### 사례별 주행 예
 
-<p align="center"><img src="benchmark_case_runs.jpg" width="900" alt="사례별 주행 예 6종"></p>
+<p align="center"><img src="benchmark_case_runs.png" width="900" alt="사례별 주행 예 6종"></p>
 
 Same 날씨, 시드 0의 주행 6회입니다. 윗줄은 왼쪽부터 측면 통과 보행자(n01), 횡단 보행자(n07), 정면 접근 보행자(n13)이고, 아랫줄은 후방 접근 보행자(n09), 정적 장애물(n12), 정적 장애물 + 횡단 보행자(n05)입니다. 배경은 같은 장면을 위에서 내려다본 실제 CARLA 화면이고, 경로와 표시는 공개 기록(`final_system_same`)에서 그렸습니다.
 
