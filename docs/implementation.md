@@ -80,8 +80,8 @@ FPS_YIELD=1 ./run_benchmark.sh runs/yield_rule/same same 2000                   
 자차 위치를 odometry로 추정하는 실험은 `ODOMETRY`로 켭니다. 값은 `바퀴 거리 스케일 오차(비율),요 레이트 바이어스(°/s),요 레이트 잡음(°/s, 1σ),바퀴 속도 잡음(비율, 1σ)`이고, 스케일 오차와 바이어스의 부호는 에피소드마다 무작위로 정합니다. 다섯 번째 값을 붙이면(`ODOMETRY=0.01,0.05,0.1,0.01,1`) 오차 크기는 그대로 두고 센서 오차의 난수만 바뀝니다. 시드 반복에는 이것을 회피 정책의 `SYSTEM_ARGS="--seed 1"`과 함께 씁니다. `frames.json`의 `est`에 추정 자세가, `meta.json`의 `odometry`에 설정과 뽑힌 오차가 남습니다.
 
 ```bash
-ODOMETRY=0.01,0.05,0.1,0.01 ./run_benchmark.sh runs/odo_calibrated/same same 2000   # 보정 센서
-ODOMETRY=0.03,0.2,0.3,0.03 ./run_benchmark.sh runs/odo_low_grade/same same 2000     # 저정밀 센서 (오차 약 3배)
+ODOMETRY=0.01,0.05,0.1,0.01 ./run_benchmark.sh runs/odo_calibrated/same same 2000   # 상대 위치 추정, 보정 센서
+ODOMETRY=0.03,0.2,0.3,0.03 ./run_benchmark.sh runs/odo_low_grade/same same 2000     # 상대 위치 추정, 저정밀 센서 (오차 약 3배)
 ```
 
 ## 학습
