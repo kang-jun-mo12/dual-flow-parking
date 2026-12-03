@@ -43,6 +43,10 @@ SWITCH_ARBITER = os.environ.get('FLOW_SWITCH', 'arbiter') == 'arbiter'
 # arbiter's walker and prop probabilities, all else (its timing, the hand-over) as the system's;
 # FLOW_GATE_WALKERS=perceived - the gate sees the people of the perception (seen_walkers), not the simulator's walkers
 RISK_RULE = os.environ.get('FLOW_RISK', '') == 'rule'
+# FPS_YIELD=1 (the comparison "parking model + yield rule", 2026-12-03): no avoidance policy - while the rule on the
+# perception (system_server.yield_rule: a perceived person or prop in the plan's way within 3 s) holds, the car stands;
+# gate_clear_s after it lets go, the parking model plans again from where the car is and drives on
+YIELD = os.environ.get('FPS_YIELD', '') == '1'
 GATE_PERCEIVED = os.environ.get('FLOW_GATE_WALKERS', '') == 'perceived'
 READY_ON, READY_OFF = (float(v) for v in os.environ.get('FLOW_READY', '0.4,0.1').split(','))
 # collection with the arbiter's switching: FLOW_DWELL=LO,HI - the hand-over at the start box is the rule's (the driver's
@@ -119,6 +123,7 @@ class FlowDriver:
         self.how = None
         self.gate_log = None        # the gate's verdict of the latest decision step (drive keeps it per frame)
         self.arbiter_p, self.arbiter_active, self.arbiter_clear = None, False, None
+        self.rule, self.yielding, self.yield_clear, self.yields = None, False, None, 0
 
     def note_refused(self, transform, real=True):
         """The parking model had no way into the slot from here (real False: pretended, for training rows)."""
@@ -338,6 +343,7 @@ class FlowDriver:
             raise RuntimeError('Flow worker perception: {}'.format(reply))
         self.viewed = True
         self.arbiter_p = reply.get('arbiter')
+        self.rule = reply.get('rule')
         self.map, self.seen_walkers = reply.get('map'), reply.get('walkers')
         self.seconds.append(float(reply.get('seconds', 0.)))
         return float(reply.get('seconds', 0.))
@@ -367,6 +373,8 @@ class FlowDriver:
     def decide(self, t, transform, speed, applied, walkers, tracker, base_steer, futures=None):
         """Run the gate; while it holds, one Flow decision. True while the Flow should drive. The walkers and futures of
         the simulator go into the log, and to the server only when its check reads the truth."""
+        if YIELD:
+            return self.yield_decide(t)
         tracks = self.perceived_tracks() if GATE_PERCEIVED else self.tracks(transform, walkers)
         pose = [transform.location.x, transform.location.y, transform.rotation.yaw]
         history, self.poses = list(self.poses), (self.poses+[pose])[-6:]
@@ -497,6 +505,26 @@ class FlowDriver:
         self.decisions += 1
         self.unsafe = int(reply.get('fallbacks', 0))
         return True
+
+    def yield_decide(self, t):
+        """FPS_YIELD: stand while the rule on the perception holds, gate_clear_s more after it lets go. True while
+        the car stands for it (control() brakes: speed gate -1, no direction asked)."""
+        walker, prop = (bool(v) for v in (self.rule or [0., 0.])[:2])
+        if walker or prop:
+            if not self.yielding:
+                self.yields += 1
+                self.activations += 1
+            self.yielding, self.yield_clear = True, None
+        elif self.yielding:
+            if self.yield_clear is None:
+                self.yield_clear = t
+            if t-self.yield_clear+1e-6 >= GATE_CONFIG['gate_clear_s']:
+                self.yielding = False
+        self.gate_log = dict(t=round(float(t), 3), active=bool(self.yielding), walker=walker, prop=prop, rule='yield')
+        if self.yielding:
+            self.action, self.how = [self.steer, -1., 0.], 'yield'
+            self.decisions += 1
+        return self.yielding
 
     def control(self, carla, speed_control, speed):
         """The latest Flow action as a VehicleControl (the worker's speed gate -> km/h as its rollout reads it)."""

@@ -585,8 +585,8 @@ class Collector:
                             flow.given = False              # Flow, the parking model asked on (no `refused` yet)
                     elif flow:
                         flow.note_refused(s_transform, real=not reply.get('forced'))
-                    if flow and reply.get('tries', 2) >= 2:
-                        flow.restage = True
+                    if flow and reply.get('tries', 2) >= 2 and not supervisor.YIELD:
+                        flow.restage = True     # (FPS_YIELD: no Flow to line the car up - asked again, as without one)
                     else:
                         retry_at = step+RETRY_TICKS     # once more from the same model before the Flow is asked
                 else:
@@ -663,7 +663,8 @@ class Collector:
                                 flow=dict(activations=flow.activations, decisions=flow.decisions,
                                           seconds=round(flow_ticks/FPS, 2), rows=flow_rows, hows=flow.hows, restages=flow.restages, dwells=flow.dwells,
                                           decision_ms=milliseconds(flow.seconds)) if flow else None,
-                                plan_ms=milliseconds(plan_seconds)),
+                                plan_ms=milliseconds(plan_seconds),
+                                yields=flow.yields if flow and supervisor.YIELD else None),
                     props=[self.box(a) for a in props], walkers=[dict(self.box(w['actor']), t0=w['t0'], stop=w['stop'], x0=w['x'], y0=w['y'], vx=w['vx'], vy=w['vy'],
                                    goal=list(w['goal']), arrived=w['arrived'], waiting_ticks=w['waiting_ticks'],
                                    detour_count=w['detour_count'], navigation_status=w['navigation_status'],

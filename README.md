@@ -42,8 +42,12 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 | Method | Same | Mild | Large | Total |
 |---|---|---|---|---|
 | **DFP full system** | **286/288 (99.3%)** | **282/288 (97.9%)** | **283/288 (98.3%)** | **851/864 (98.5%)** |
+| Our parking trajectory generator + yield rule | 50/288 (17.4%) | – | – | – |
+| DDP public checkpoint + yield rule (seed 0) | 28/96 (29.2%) | – | – | – |
 
 The ablation was run in the Same weather with the same three seeds. Without the avoidance policy (parking trajectory generator only) the success rate drops to 22.2%, and a single model trained for both parking and avoidance reaches 18.8%. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the full comparison.
+
+The two baselines stop and wait while a perceived pedestrian or obstacle is in the parking plan's way (the yield rule), with no avoidance policy. Neither passes a pedestrian walking at the car or an obstacle blocking the aisle. DDP runs from its official code and weights; without obstacles it parks 21/24 here (87.5%), as in its own evaluation (88.3%). See [yield-rule baselines](docs/obstacle_benchmark.md#비교-주차-모델에-양보-규칙을-붙인-경우-same).
 
 In these runs the system reads the ego pose from the simulator. With the pose estimated instead by wheel odometry and a yaw-rate sensor at calibrated-sensor noise, the full system parks 281/288 (97.6%; Same, three seeds), against 286/288 with the simulator pose. The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
 
@@ -81,7 +85,7 @@ The detailed documents are written in Korean.
 |---|---|
 | [Architecture and modules](docs/architecture.md) | Every module, the internal architecture of the four trained models, labels and training, the decision cycle, run time |
 | [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
-| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, robustness to ego pose error, raw records |
+| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), robustness to ego pose error, raw records |
 | [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
 | [Benchmark GIFs](docs/benchmark_gifs/README.md) | All 96 episodes (Same, seed 0) from above |
 | [Experiment notes](docs/experiments/) | DDP and CAA-Policy checkpoint evaluations, Euler and replanning sweep |

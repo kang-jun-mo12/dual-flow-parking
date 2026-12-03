@@ -46,6 +46,13 @@ import bev_flow_data                                # noqa: E402
 
 GUARD_SECONDS, GUARD_GAP = 2.4, .25
 BESIDE, BESIDE_UNSEEN = (3.4, 3.5), 2     # |x|, |y| m beside the car where a person unseen 2 steps hands over
+# FPS_YIELD=1 (the comparison "parking model + yield rule", 2026-12-03): the reply carries `rule`, the verdict of the
+# rule on the perception - [a perceived person comes within YIELD_GAP of the car along its plan in the next
+# YIELD_SECONDS, a perceived prop (a small static component in the aisle, perceived_map.vehicles_of's leftover) lies
+# within YIELD_GAP of that way]. The car's side stops while either holds (supervisor.YIELD).
+YIELD = __import__('os').environ.get('FPS_YIELD', '') == '1'
+YIELD_SECONDS, YIELD_GAP = 3., .25
+HALF_LENGTH, HALF_WIDTH = 4.7917795/2, 2.16345/2          # vehicle.tesla.model3
 SHARED = {}                  # the frozen perception, the refiner and the arbiter: one copy for every car
 
 
@@ -109,6 +116,8 @@ class Car:
                       and abs(t['ego'][0]) < BESIDE[0] and abs(t['ego'][1]) < BESIDE[1]]
             if hidden and self.beside:
                 reply['arbiter'][0] = max(reply['arbiter'][0], 1.)
+            if YIELD:
+                reply['rule'] = self.yield_rule(forecast, walkers, static, e, pose)
         reply['seconds'] = time.perf_counter()-began
         if self.teacher:
             self.steps.append(dict(t=self.seen['t'], static=np.packbits(static), walkers=np.asarray(walkers, np.float32),
@@ -117,6 +126,35 @@ class Car:
                                    reverse=bool(message.get('reverse', False)), refused_local=bool(message.get('refused_local')),
                                    verdict=np.asarray((list(reply.get('arbiter', []))+[np.nan]*3)[:3], np.float32)))
         return reply
+
+    @staticmethod
+    def yield_rule(forecast, walkers, static, evidence, pose):
+        """[walker, prop] (0/1) for FPS_YIELD: the car's centre along its plan (forecast, actor frame, every 0.1 s for
+        3 s) against the perceived people, going on as they go, and against the perceived props."""
+        poses = np.asarray(forecast, float).reshape(-1, 3)
+        if not len(poses):
+            return [0., 0.]
+        steps = int(YIELD_SECONDS/.1)
+        poses = np.concatenate((poses[:steps+1], np.repeat(poses[-1:], max(0, steps+1-len(poses)), 0)))
+        people = [w for w in np.asarray(walkers, float).reshape(-1, 5) if w[4] > .5]
+        walker = False
+        if people:
+            ahead = [dict(positions=[[w[0]+w[2]*.1*k, w[1]+w[3]*.1*k] for k in range(steps+1)]) for w in people]
+            walker = float(evasion.people_gaps(poses[1::2][None, None], ahead).min()) < YIELD_GAP
+        static = np.asarray(static, bool)
+        props = static & ~perceived_map.vehicles_of(static, evidence, pose)
+        X, Y = T.cell_centres()
+        props &= ~((np.abs(X) <= HALF_LENGTH) & (np.abs(Y) <= HALF_WIDTH))      # the car itself
+        prop = False
+        if props.any():
+            px, py = X[props], Y[props]
+            for x, y, yaw in poses:
+                c, s = math.cos(yaw), math.sin(yaw)
+                dx, dy = px-x, py-y
+                if np.any((np.abs(c*dx+s*dy) <= HALF_LENGTH+YIELD_GAP) & (np.abs(-s*dx+c*dy) <= HALF_WIDTH+YIELD_GAP)):
+                    prop = True
+                    break
+        return [float(walker), float(prop)]
 
     @staticmethod
     def blocked(forecast, walkers):
