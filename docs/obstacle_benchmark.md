@@ -35,7 +35,7 @@ DDP 평가와 같은 부분은 16개 목표 칸 × 출발점 6곳 = 96회, 주�
 
 **주차 가능 여부 확인**
 
-이전 규칙의 벤치마크에서는 보행자 사례 64회와 정적 장애물 사례 32회를 전문가가 주행해 모두 주차할 수 있음을 확인했습니다. `tools/bench_verify.py`는 전문가가 주차하지 못한 배치를 다음 seed로 다시 뽑는 도구이며, 최종 벤치마크에 다시 뽑은 에피소드는 없습니다. 지금 규칙에서는 전문가 주행으로 33칸을 확인했고(모두 주차, 보행자가 막히거나 사라진 경우 0), 이 시스템이 시드 3개의 864회 중 851회를 주차했습니다. 96칸 전부를 전문가로 다시 확인하지는 않았습니다.
+이전 규칙의 벤치마크에서는 보행자 사례 64회와 정적 장애물 사례 32회를 전문가가 주행해 모두 주차할 수 있음을 확인했습니다. `tools/bench_verify.py`는 전문가가 주차하지 못한 배치를 다음 seed로 다시 뽑는 도구이며, 최종 벤치마크에 다시 뽑은 에피소드는 없습니다. 지금 규칙에서도 96회 전부를 전문가가 주행해(Same) 모두 주차했습니다. 충돌은 0회였고, 막히거나 장면에서 사라진 보행자도 없었습니다. 주차 시간은 평균 31.2초(사례별 23.5~39.3초)였습니다. 전문가는 회피 구간을 시뮬레이터의 정답 정보로 운전하고(`ORACLE=1`), 주차 구간은 이 시스템과 같은 주차 궤적 생성기가 맡습니다. 96회의 장면(출발점, 장애물, 보행자 출발점)이 이 시스템의 측정 기록과 같은 것도 대조해 확인했습니다. 장면은 시드나 날씨에 따라 바뀌지 않으므로 한 번의 주행으로 확인했습니다. 기록은 `expert_same.csv`에 있습니다([측정 기록](#측정-기록)).
 
 **학습 데이터와의 분리**
 
@@ -284,6 +284,7 @@ Same 날씨, 시드 0의 주행 6회입니다. 윗줄은 왼쪽부터 측면 통
 | 주차 궤적 생성기 + 양보 규칙 (시드 0 · 1 · 2) | `yield_rule_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/yield_rule_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
 | DDP + 양보 규칙 (시드 0 · 1 · 2) | `ddp_yield_rule_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/ddp_yield_rule_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
 | DDP, 장애물 없음 (24회, 렌더러 확인) | `ddp_no_obstacles_same.csv` | `raw/ddp_no_obstacles_same.tar.gz` |
+| 전문가 주행, 주차 가능 여부 확인 (96회) | `expert_same.csv` | `raw/expert_same.tar.gz` |
 | 상대 위치 추정, 보정 센서 (시드 0 · 1 · 2) | `odometry_calibrated_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/odometry_calibrated_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
 | 상대 위치 추정, 저정밀 센서 (시드 0 · 1 · 2) | `odometry_low_grade_same.csv`, `_seed1.csv`, `_seed2.csv` | `raw/odometry_low_grade_same.tar.gz`, `_seed1.tar.gz`, `_seed2.tar.gz` |
 
