@@ -47,6 +47,8 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 
 The ablation was run in the Same weather with the same three seeds. Without the avoidance policy (parking trajectory generator only) the success rate drops to 22.2%, and a single model trained for both parking and avoidance reaches 18.8%. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the full comparison.
 
+Replacing the learned avoidance with Hybrid A* replanned every second parks 59/96 (61.5%) with either the perceived or the true map, and it cannot step aside from a pedestrian walking at the car. Inside the avoidance policy, removing the intent stage gives 235/288 (81.6%), a Diffusion head 266/288 (92.4%) and a regression head 280/288 (97.2%); only the regression head is not statistically distinguishable from the full system (286/288). See [search-based planning and other avoidance designs](docs/obstacle_benchmark.md#비교-탐색-기반-계획과-회피-정책의-다른-설계-same).
+
 The two baselines stop and wait while a perceived pedestrian or obstacle is in the parking plan's way (the yield rule), with no avoidance policy. Neither passes a pedestrian walking at the car or an obstacle blocking the aisle. DDP runs from its official code and weights; without obstacles it parks 21/24 here (87.5%), as in its own evaluation (88.3%). See [yield-rule baselines](docs/obstacle_benchmark.md#비교-주차-모델에-양보-규칙을-붙인-경우-same).
 
 In these runs the system reads the ego pose from the simulator. Given the goal slot once at the start and then tracking its pose relative to the start by wheel odometry and a yaw-rate sensor (dead reckoning, calibrated-sensor noise), the full system parks 281/288 (97.6%; Same, three seeds), against 286/288 with the simulator pose. The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
@@ -85,7 +87,7 @@ The detailed documents are written in Korean.
 |---|---|
 | [Architecture and modules](docs/architecture.md) | Every module, the internal architecture of the four trained models, labels and training, the decision cycle, run time |
 | [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
-| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), robustness to ego pose error, raw records |
+| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), Hybrid A* and avoidance-design comparison, robustness to ego pose error, raw records |
 | [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
 | [Benchmark GIFs](docs/benchmark_gifs/README.md) | All 96 episodes (Same, seed 0) from above |
 | [Experiment notes](docs/experiments/) | DDP and CAA-Policy checkpoint evaluations, Euler and replanning sweep |
