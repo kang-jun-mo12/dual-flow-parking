@@ -1,6 +1,6 @@
 """The obstacle benchmark on the DDP evaluation's frame (drive.py --walkers ddpobs).
 
-The DDP evaluator's 96 episodes - 16 goal slots x 6 starts, parked cars of seed 66 + slot number, its weathers, its goal
+The DDP evaluator's 96 episodes - 16 goal slots x 6 starts, parked cars of seed 66 + slot number, its Same weather, its goal
 box - and in every one of them one obstacle case of six, 16 episodes each:
 
   along        the ParkingScenes pedestrian (scenes.ParkingScenesWalker: 2 m beside the car's line, 10-30 m back, along

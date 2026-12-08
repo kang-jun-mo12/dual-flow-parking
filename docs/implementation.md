@@ -58,21 +58,21 @@ export CARLA_EGG=path/to/carla-0.9.11-py3.7-win-amd64.egg PY311=python PY37=pyth
 ## 벤치마크
 
 ```bash
-./run_benchmark.sh runs/bench/same same 2000              # 128회, 날씨 same
-python tools/bench_summary.py runs/bench/same             # 성공률, 사례별 결과
-python tools/bench_gifs.py runs/bench/same runs/bench/gif --named    # 에피소드마다 위에서 본 GIF
-ORACLE=1 ./run_benchmark.sh runs/oracle/same same 2000    # 전문가 주행: 모든 에피소드가 주차 가능한지 확인
-python tools/export_episodes.py runs/bench/same runs/bench/episodes.csv   # 에피소드별 결과 CSV
+./run_benchmark.sh runs/bench 2000                       # 128회
+python tools/bench_summary.py runs/bench                  # 성공률, 사례별 결과
+python tools/bench_gifs.py runs/bench runs/bench_gif --named    # 에피소드마다 위에서 본 GIF
+ORACLE=1 ./run_benchmark.sh runs/oracle 2000    # 전문가 주행: 모든 에피소드가 주차 가능한지 확인
+python tools/export_episodes.py runs/bench runs/bench_episodes.csv   # 에피소드별 결과 CSV
 ```
 
 구성 요소 비교(ablation)는 같은 명령에 옵션만 더합니다.
 
 ```bash
-NOFLOW=1 ./run_benchmark.sh runs/abl_no_policy/same same 2000                        # 회피 정책 없음
-FLOW_RISK=rule FLOW_GATE_WALKERS=perceived ./run_benchmark.sh runs/abl_rule/same same 2000   # 위험 예측기 대신 규칙 판정
-SYSTEM_ARGS="--evade 0" ./run_benchmark.sh runs/abl_short/same same 2000             # 안전 필터 단기 검사만
-SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter/same same 2000        # 안전 필터 없음
-FPS_YIELD=1 ./run_benchmark.sh runs/yield_rule/same same 2000                        # 회피 정책 대신 양보(정지·대기) 규칙
+NOFLOW=1 ./run_benchmark.sh runs/abl_no_policy 2000                        # 회피 정책 없음
+FLOW_RISK=rule FLOW_GATE_WALKERS=perceived ./run_benchmark.sh runs/abl_rule 2000   # 위험 예측기 대신 규칙 판정
+SYSTEM_ARGS="--evade 0" ./run_benchmark.sh runs/abl_short 2000             # 안전 필터 단기 검사만
+SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter 2000        # 안전 필터 없음
+FPS_YIELD=1 ./run_benchmark.sh runs/yield_rule 2000                        # 회피 정책 대신 양보(정지·대기) 규칙
 ```
 
 `FPS_YIELD=1`은 회피 정책을 쓰지 않고, 카메라 인식으로 판정한 보행자나 통로의 정적 물체가 주차 계획의 3초 안에 걸리면 차를 세웁니다. 시스템 서버의 `yield_rule`과 감독기의 `yield_decide`에 있습니다. 시드는 `MODEL_ARGS="--seed 1"`처럼 주차 모델의 샘플링 시드로 바꿉니다.
@@ -80,8 +80,8 @@ FPS_YIELD=1 ./run_benchmark.sh runs/yield_rule/same same 2000                   
 자차 위치를 odometry로 추정하는 실험은 `ODOMETRY`로 켭니다. 값은 `바퀴 거리 스케일 오차(비율),요 레이트 바이어스(°/s),요 레이트 잡음(°/s, 1σ),바퀴 속도 잡음(비율, 1σ)`이고, 스케일 오차와 바이어스의 부호는 에피소드마다 무작위로 정합니다. 다섯 번째 값을 붙이면(`ODOMETRY=0.01,0.05,0.1,0.01,1`) 오차 크기는 그대로 두고 센서 오차의 난수만 바뀝니다. 시드 반복에는 이것을 회피 정책의 `SYSTEM_ARGS="--seed 1"`과 함께 씁니다. `frames.json`의 `est`에 추정 자세가, `meta.json`의 `odometry`에 설정과 뽑힌 오차가 남습니다.
 
 ```bash
-ODOMETRY=0.01,0.05,0.1,0.01 ./run_benchmark.sh runs/odo_calibrated/same same 2000   # 상대 위치 추정, 보정 센서
-ODOMETRY=0.03,0.2,0.3,0.03 ./run_benchmark.sh runs/odo_low_grade/same same 2000     # 상대 위치 추정, 저정밀 센서 (오차 약 3배)
+ODOMETRY=0.01,0.05,0.1,0.01 ./run_benchmark.sh runs/odo_calibrated 2000   # 상대 위치 추정, 보정 센서
+ODOMETRY=0.03,0.2,0.3,0.03 ./run_benchmark.sh runs/odo_low_grade 2000     # 상대 위치 추정, 저정밀 센서 (오차 약 3배)
 ```
 
 ## 학습

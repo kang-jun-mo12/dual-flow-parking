@@ -5,7 +5,7 @@ driving with the simulator's truth, parks it in the DDP goal box without a colli
                                     are moved to RUN/rejected/, and the episode is listed to be driven again
 The table is repo/data/bench_rerolls.json (episode -> attempt; bench_scenes.case reads it).
 usage: python tools/bench_verify.py RUN_FOLDER [--dry]      prints the episodes to drive again as a JSON list
-       (then: ORACLE=1 ./run_benchmark.sh OUT WEATHER PORT that_list.json)"""
+       (then: ORACLE=1 ./run_benchmark.sh OUT PORT that_list.json)"""
 import glob
 import json
 import os

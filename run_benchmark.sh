@@ -1,10 +1,9 @@
 #!/bin/bash
 # The obstacle benchmark (scripts/structure_flow/bench_scenes.py) on one CARLA 0.9.11 server that is already running:
 # the DDP evaluation's 96 episodes (16 goal slots x 6 starts) with one obstacle case each and 32 episodes with several
-# pedestrians at once (two cases, one per goal slot), 128 in all, in one weather.
+# pedestrians at once (two cases, one per goal slot), 128 in all, in the DDP evaluator's Same weather.
 # usage: CARLA_EGG=path/to/carla-0.9.11-py3.7-*.egg [PY311=python] [PY37=python3.7] [ORACLE=1]
-#            ./run_benchmark.sh OUT_FOLDER WEATHER [CARLA_PORT] [EPISODES.json]
-#   WEATHER       same | mild | large (the DDP evaluator's weather sets)
+#            ./run_benchmark.sh OUT_FOLDER [CARLA_PORT] [EPISODES.json]
 #   EPISODES.json a JSON list of episode numbers (default: all 128 - 0..95, 96..111, 128..143; bench_scenes.ALL)
 #   ORACLE=1      the privileged teacher (training/teacher.py, reads the simulator's objects) drives every take-over
 #                 instead of the avoidance Flow: the check that every episode can be parked (tools/bench_verify.py)
@@ -14,9 +13,8 @@
 #   SYSTEM_ARGS="--evade 0"    the candidate action safety filter's short check only; "--evade -1": no filter
 #   FLOW_RISK=rule FLOW_GATE_WALKERS=perceived   the rule's verdict on the perceived people in the risk predictor's place
 # Episodes already in OUT_FOLDER are not driven again. The summary: python tools/bench_summary.py OUT_FOLDER
-OUT=${1:?usage: run_benchmark.sh OUT_FOLDER WEATHER [CARLA_PORT] [EPISODES.json]}
-WEATHER=${2:?WEATHER: same, mild or large}
-PORT=${3:-2000}; CELLS=${4:-}
+OUT=${1:?usage: run_benchmark.sh OUT_FOLDER [CARLA_PORT] [EPISODES.json]}
+PORT=${2:-2000}; CELLS=${3:-}
 PY311=${PY311:-python}; PY37=${PY37:-python3.7}
 : "${CARLA_EGG:?CARLA_EGG: the carla 0.9.11 egg of Python 3.7}"
 here() { pwd -W 2>/dev/null || pwd; }                # a Windows path under Git Bash: the Pythons are native
@@ -58,7 +56,7 @@ ready "$OUT/scene.log" "listening" $SCENE
 
 drive() {       # drive N [--fresh]: one episode
   $PY37 -u structure_flow/drive.py "$OUT" --port "$PORT" --server-port 6315 --first "$1" --last $(($1+1)) --count 1 \
-    --renderer dx --depth 0 --images ${IMAGES:-0} --walkers ddpobs --weather "$WEATHER" --flow-port $FLOW_PORT $2 2>&1 \
+    --renderer dx --depth 0 --images ${IMAGES:-0} --walkers ddpobs --weather same --flow-port $FLOW_PORT $2 2>&1 \
     | grep -v "^WARNING" | tee -a "$OUT/client.log" | grep "^ep"
 }
 for n in $LIST; do

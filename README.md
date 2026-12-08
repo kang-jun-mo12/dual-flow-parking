@@ -24,9 +24,9 @@
 
 ## Results
 
-Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the Town04_Opt parking lot in CARLA 0.9.11, 16 goal slots, 6 start positions and three weathers (Same, Mild, Large).
+Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the Town04_Opt parking lot in CARLA 0.9.11, 16 goal slots and 6 start positions.
 
-**DDP parking benchmark without obstacles.** The parking trajectory generator alone, run through the DDP evaluation. Target success rate (TSR) over 384 episodes per weather.
+**DDP parking benchmark without obstacles.** The parking trajectory generator alone, run through the DDP evaluation in its three weathers (Same, Mild, Large). Target success rate (TSR) over 384 episodes per weather.
 
 | Method | Same | Mild | Large |
 |---|---|---|---|
@@ -37,7 +37,7 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 
 † The CAA evaluator unchanged except for its weather function, which we replaced to set the same three weathers (it otherwise runs one fixed weather, where it parks 0.867). It counts a success at the first frame inside the bounds, while the other evaluators require the car to stop there for two frames.
 
-**DDP parking benchmark with pedestrians and obstacles.** Our extension of the same evaluation: six base cases with a pedestrian, a static obstacle or both (96 episodes) and two cases with several pedestrians at once (32 episodes), 128 episodes per weather. Each configuration below was run in the Same weather with three sampling seeds (384 episodes).
+**DDP parking benchmark with pedestrians and obstacles.** Our extension of the same evaluation: six base cases with a pedestrian, a static obstacle or both (96 episodes) and two cases with several pedestrians at once (32 episodes), 128 episodes in the Same weather. Each configuration below was run with three sampling seeds (384 episodes).
 
 | Configuration | Total | Six base cases | Several pedestrians |
 |---|---|---|---|
@@ -62,7 +62,7 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 | Single model for parking and avoidance | 56/384 (14.6%) | 54/288 | 2/96 |
 | Our parking trajectory generator + yield rule | 50/384 (13.0%) | 50/288 | 0/96 |
 
-In the six base cases the full system parks 286/288 (99.3%) in Same, 282/288 (97.9%) in Mild and 283/288 (98.3%) in Large, 851/864 (98.5%) over the three weathers; the several-pedestrian cases were run in Same only. A difference counts only above 2 percentage points with a paired McNemar p < 0.05, a rule set before the measurements. By that rule the rule verdict, the short safety check and the regression and CVAE heads are not distinguishable from the full system; every other configuration parks less. Post hoc: added after the first results were seen. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the definition and the full comparison.
+A difference counts only above 2 percentage points with a paired McNemar p < 0.05, a rule set before the measurements. By that rule the rule verdict, the short safety check and the regression and CVAE heads are not distinguishable from the full system; every other configuration parks less. Post hoc: added after the first results were seen. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the definition and the full comparison.
 
 Two pedestrians walking at the car one after the other (30/48) is the hardest case for every configuration. Without the avoidance policy the parking trajectory generator parks 17.7%, and a single model trained for both parking and avoidance 14.6%. Hybrid A* replanned every second parks 53–54% with either the perceived or the true map and cannot step aside from a pedestrian walking at the car. Removing the intent stage lowers the avoidance policy to 76.8–84.4% whatever its generator (Diffusion, regression, CVAE). See [search-based planning and other avoidance designs](docs/obstacle_benchmark.md#비교-탐색-기반-계획과-회피-정책의-다른-설계-same).
 
@@ -133,9 +133,9 @@ export CARLA_EGG=path/to/carla-0.9.11-py3.7-win-amd64.egg PY311=python PY37=pyth
 **Run the obstacle benchmark**
 
 ```bash
-./run_benchmark.sh runs/bench/same same 2000              # 128 episodes, Same weather
-python tools/bench_summary.py runs/bench/same             # success rate and per-case results
-python tools/bench_gifs.py runs/bench/same runs/bench/gif --named    # a top-down GIF per episode
+./run_benchmark.sh runs/bench 2000                       # 128 episodes
+python tools/bench_summary.py runs/bench                  # success rate and per-case results
+python tools/bench_gifs.py runs/bench runs/bench_gif --named    # a top-down GIF per episode
 ```
 
 Ablation options and the training commands are in [Implementation and usage](docs/implementation.md); how to rerun the benchmark without obstacles is in [DDP parking benchmark without obstacles](docs/ddp_benchmark.md).
