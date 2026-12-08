@@ -13,7 +13,7 @@ import math
 import os
 import sys
 
-KINDS = ('along', 'cross', 'head_on', 'behind', 'prop', 'prop_cross')
+KINDS = ('along', 'cross', 'head_on', 'behind', 'prop', 'prop_cross', 'two_walkers', 'multi_walkers')
 
 
 def load(run):

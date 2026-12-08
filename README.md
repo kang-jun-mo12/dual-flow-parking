@@ -37,21 +37,38 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 
 † The CAA evaluator unchanged except for its weather function, which we replaced to set the same three weathers (it otherwise runs one fixed weather, where it parks 0.867). It counts a success at the first frame inside the bounds, while the other evaluators require the car to stop there for two frames.
 
-**DDP parking benchmark with pedestrians and obstacles.** Our extension of the same evaluation with six pedestrian and static-obstacle cases, driven by the full system. 96 episodes per weather, repeated with three sampling seeds of the avoidance policy (288 per weather).
+**DDP parking benchmark with pedestrians and obstacles.** Our extension of the same evaluation: six base cases with a pedestrian, a static obstacle or both (96 episodes) and two cases with several pedestrians at once (32 episodes), 128 episodes per weather. Each configuration below was run in the Same weather with three sampling seeds (384 episodes).
 
-| Method | Same | Mild | Large | Total |
-|---|---|---|---|---|
-| **DFP full system** | **286/288 (99.3%)** | **282/288 (97.9%)** | **283/288 (98.3%)** | **851/864 (98.5%)** |
-| Our parking trajectory generator + yield rule | 50/288 (17.4%) | – | – | – |
-| DDP public checkpoint + yield rule | 85/288 (29.5%) | – | – | – |
+| Configuration | Total | Six base cases | Several pedestrians |
+|---|---|---|---|
+| **DFP full system** | **361/384 (94.0%)** | **286/288** | **75/96** |
+| Rule verdict in place of the risk predictor | 361/384 (94.0%) | 286/288 | 75/96 |
+| Safety filter, short check only | 359/384 (93.5%) | 281/288 | 78/96 |
+| Avoidance policy, regression head | 355/384 (92.4%) | 280/288 | 75/96 |
+| Avoidance policy, CVAE head (post hoc) | 354/384 (92.2%) | 286/288 | 68/96 |
+| Odometry pose, calibrated sensors | 347/384 (90.4%) | 281/288 | 66/96 |
+| Avoidance policy, Diffusion head | 337/384 (87.8%) | 266/288 | 71/96 |
+| No intent stage + CVAE (post hoc) | 324/384 (84.4%) | 255/288 | 69/96 |
+| No intent stage + regression (post hoc) | 315/384 (82.0%) | 246/288 | 69/96 |
+| No intent stage | 305/384 (79.4%) | 235/288 | 70/96 |
+| No safety filter | 301/384 (78.4%) | 246/288 | 55/96 |
+| No intent stage + Diffusion (post hoc) | 295/384 (76.8%) | 228/288 | 67/96 |
+| Avoidance policy without DAgger | 253/384 (65.9%) | 207/288 | 46/96 |
+| Hybrid A* + replanning, true map | 209/384 (54.4%) | 178/288 | 31/96 |
+| Hybrid A* + replanning, perceived map | 204/384 (53.1%) | 178/288 | 26/96 |
+| Odometry pose, low-grade sensors | 170/384 (44.3%) | 154/288 | 16/96 |
+| DDP public checkpoint + yield rule | 85/384 (22.1%) | 85/288 | 0/96 |
+| No avoidance policy (parking trajectory generator only) | 68/384 (17.7%) | 64/288 | 4/96 |
+| Single model for parking and avoidance | 56/384 (14.6%) | 54/288 | 2/96 |
+| Our parking trajectory generator + yield rule | 50/384 (13.0%) | 50/288 | 0/96 |
 
-The ablation was run in the Same weather with the same three seeds. Without the avoidance policy (parking trajectory generator only) the success rate drops to 22.2%, and a single model trained for both parking and avoidance reaches 18.8%. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the full comparison.
+In the six base cases the full system parks 286/288 (99.3%) in Same, 282/288 (97.9%) in Mild and 283/288 (98.3%) in Large, 851/864 (98.5%) over the three weathers; the several-pedestrian cases were run in Same only. A difference counts only above 2 percentage points with a paired McNemar p < 0.05, a rule set before the measurements. By that rule the rule verdict, the short safety check and the regression and CVAE heads are not distinguishable from the full system; every other configuration parks less. Post hoc: added after the first results were seen. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the definition and the full comparison.
 
-Replacing the learned avoidance with Hybrid A* replanned every second parks 59/96 (61.5%) with either the perceived or the true map, and it cannot step aside from a pedestrian walking at the car. Inside the avoidance policy, removing the intent stage gives 235/288 (81.6%), a Diffusion head 266/288 (92.4%) and a regression head 280/288 (97.2%); only the regression head is not statistically distinguishable from the full system (286/288). See [search-based planning and other avoidance designs](docs/obstacle_benchmark.md#비교-탐색-기반-계획과-회피-정책의-다른-설계-same).
+Two pedestrians walking at the car one after the other (30/48) is the hardest case for every configuration. Without the avoidance policy the parking trajectory generator parks 17.7%, and a single model trained for both parking and avoidance 14.6%. Hybrid A* replanned every second parks 53–54% with either the perceived or the true map and cannot step aside from a pedestrian walking at the car. Removing the intent stage lowers the avoidance policy to 76.8–84.4% whatever its generator (Diffusion, regression, CVAE). See [search-based planning and other avoidance designs](docs/obstacle_benchmark.md#비교-탐색-기반-계획과-회피-정책의-다른-설계-same).
 
-The two baselines stop and wait while a perceived pedestrian or obstacle is in the parking plan's way (the yield rule), with no avoidance policy. Neither passes a pedestrian walking at the car or an obstacle blocking the aisle. DDP runs from its official code and weights; without obstacles it parks 21/24 here (87.5%), as in its own evaluation (88.3%). See [yield-rule baselines](docs/obstacle_benchmark.md#비교-주차-모델에-양보-규칙을-붙인-경우-same).
+The two yield-rule baselines stop and wait while a perceived pedestrian or obstacle is in the parking plan's way, with no avoidance policy. Neither passes a pedestrian walking at the car or an obstacle blocking the aisle, and neither parks any several-pedestrian episode. DDP runs from its official code and weights; without obstacles it parks 21/24 here (87.5%), as in its own evaluation (88.3%). See [yield-rule baselines](docs/obstacle_benchmark.md#비교-주차-모델에-양보-규칙을-붙인-경우-same).
 
-In these runs the system reads the ego pose from the simulator. Given the goal slot once at the start and then tracking its pose relative to the start by wheel odometry and a yaw-rate sensor (dead reckoning, calibrated-sensor noise), the full system parks 281/288 (97.6%; Same, three seeds), against 286/288 with the simulator pose. The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
+In these runs the system reads the ego pose from the simulator. Given the goal slot once at the start and then tracking its pose relative to the start by wheel odometry and a yaw-rate sensor (dead reckoning, calibrated-sensor noise), the full system parks 347/384 (90.4%); 281/288 in the six base cases, close to the simulator pose's 286/288, but 66/96 against 75/96 in the several-pedestrian cases. The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
 
 ## Overview
 
@@ -87,9 +104,9 @@ The detailed documents are written in Korean.
 |---|---|
 | [Architecture and modules](docs/architecture.md) | Every module, the internal architecture of the four trained models, labels and training, the decision cycle, run time |
 | [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
-| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), Hybrid A* and avoidance-design comparison, robustness to ego pose error, raw records |
+| [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition incl. the several-pedestrian cases, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), Hybrid A* and avoidance-design comparison, robustness to ego pose error, raw records |
 | [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
-| [Benchmark GIFs](docs/benchmark_gifs/README.md) | All 96 episodes (Same, seed 0) from above |
+| [Benchmark GIFs](docs/benchmark_gifs/README.md) | The 96 episodes of the six base cases (Same, seed 0) from above |
 | [Experiment notes](docs/experiments/) | DDP and CAA-Policy checkpoint evaluations, Euler and replanning sweep |
 
 ## Getting started
@@ -116,7 +133,7 @@ export CARLA_EGG=path/to/carla-0.9.11-py3.7-win-amd64.egg PY311=python PY37=pyth
 **Run the obstacle benchmark**
 
 ```bash
-./run_benchmark.sh runs/bench/same same 2000              # 96 episodes, Same weather
+./run_benchmark.sh runs/bench/same same 2000              # 128 episodes, Same weather
 python tools/bench_summary.py runs/bench/same             # success rate and per-case results
 python tools/bench_gifs.py runs/bench/same runs/bench/gif --named    # a top-down GIF per episode
 ```

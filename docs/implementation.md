@@ -58,7 +58,7 @@ export CARLA_EGG=path/to/carla-0.9.11-py3.7-win-amd64.egg PY311=python PY37=pyth
 ## 벤치마크
 
 ```bash
-./run_benchmark.sh runs/bench/same same 2000              # 96회, 날씨 same
+./run_benchmark.sh runs/bench/same same 2000              # 128회, 날씨 same
 python tools/bench_summary.py runs/bench/same             # 성공률, 사례별 결과
 python tools/bench_gifs.py runs/bench/same runs/bench/gif --named    # 에피소드마다 위에서 본 GIF
 ORACLE=1 ./run_benchmark.sh runs/oracle/same same 2000    # 전문가 주행: 모든 에피소드가 주차 가능한지 확인

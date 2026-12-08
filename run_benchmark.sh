@@ -1,10 +1,11 @@
 #!/bin/bash
 # The obstacle benchmark (scripts/structure_flow/bench_scenes.py) on one CARLA 0.9.11 server that is already running:
-# the DDP evaluation's 96 episodes (16 goal slots x 6 starts) with one obstacle case each, in one weather.
+# the DDP evaluation's 96 episodes (16 goal slots x 6 starts) with one obstacle case each and 32 episodes with several
+# pedestrians at once (two cases, one per goal slot), 128 in all, in one weather.
 # usage: CARLA_EGG=path/to/carla-0.9.11-py3.7-*.egg [PY311=python] [PY37=python3.7] [ORACLE=1]
 #            ./run_benchmark.sh OUT_FOLDER WEATHER [CARLA_PORT] [EPISODES.json]
 #   WEATHER       same | mild | large (the DDP evaluator's weather sets)
-#   EPISODES.json a JSON list of episode numbers 0..95 (default: all 96)
+#   EPISODES.json a JSON list of episode numbers (default: all 128 - 0..95, 96..111, 128..143; bench_scenes.ALL)
 #   ORACLE=1      the privileged teacher (training/teacher.py, reads the simulator's objects) drives every take-over
 #                 instead of the avoidance Flow: the check that every episode can be parked (tools/bench_verify.py)
 #   IMAGES=1      also save the 6 camera images at 10 Hz (camera_*/NNNN.png; TOP_VIEW=1 adds a camera from above, CHASE_VIEW=1 one behind and above the car, CHASE_FRONT=1 keeps it in front looking back)
@@ -27,7 +28,7 @@ W="$ROOT/weights"
 if [ -n "$CELLS" ]; then
   LIST=$($PY311 -c "import json,sys;print(' '.join(map(str,json.load(open(sys.argv[1])))))" "$CELLS" | tr -d '\r')
 else
-  LIST=$(seq 0 95)
+  LIST=$(cd "$ROOT/scripts/structure_flow" && $PY311 -c "import bench_scenes;print(' '.join(map(str,bench_scenes.ALL)))" | tr -d '\r')
 fi
 TEACHER=""; [ "$ORACLE" = "1" ] && TEACHER="--teacher $ROOT/training --teacher-drives 1"
 FLOW_PORT=6510; [ "$NOFLOW" = "1" ] && FLOW_PORT=0

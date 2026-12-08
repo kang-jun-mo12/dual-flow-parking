@@ -16,6 +16,16 @@ box - and in every one of them one obstacle case of six, 16 episodes each:
                line: its edge still inside the car's width, the car has to steer round it
   prop_cross   the same and a pedestrian across the aisle past it
 
+and 32 episodes with several pedestrians at once, 16 each, one per goal slot from the slot's head_on start (room
+behind to draw back), episode numbers 96..111 and 128..143 (ADDED):
+
+  two_walkers    two pedestrians straight at the car one after the other, on either side of its line (head_on's
+                 offsets), at one pace and 8-11 m apart along it all the way: the second sets off once the first has
+                 walked that far past the second's start, so the two never come side by side
+  multi_walkers  three at once: one straight at the car (head_on's offsets, 12-16 m ahead), one along the side of the
+                 aisle towards the car (2.0-2.4 m off its line on the first one's side, 18-24 m ahead; the other side
+                 stays free for the way round) and one across the aisle ahead (cross's rule)
+
 Starts. The pedestrian cases start as the DDP evaluator sets the car down: aisle x 285.6, 4.8 or 1.6 m before the slot
 (its four near starts), heading towards the slot. The two far starts of every slot (8 m in the DDP evaluator) carry
 prop / prop_cross and are moved back to 16 m before the slot on the same line and heading (less where the lot ends
@@ -34,7 +44,8 @@ only where the lot has room behind the car's start to draw back, else the slot's
 object keeps 2.6 m free beside it (the car's 1.85 m and 0.35 m either side) and the scene server's planner finds a way
 round it (detour_route) before
 the episode is kept. And by trial: a case that the privileged teacher cannot park (tools/bench_verify.py) is drawn
-again with the next seed (data/bench_rerolls.json: episode -> attempt); the table is part of the benchmark."""
+again with the next seed (data/bench_rerolls.json: episode -> attempt); the table is part of the benchmark. The
+several-pedestrian cases follow the same rules but were not driven by the teacher: they are taken as drawn."""
 import json
 import os
 import random
@@ -44,6 +55,8 @@ from scenes import contract
 
 KINDS = ('along', 'cross', 'head_on', 'behind', 'prop', 'prop_cross')
 EPISODES = 96
+ADDED = dict(two_walkers=96, multi_walkers=128)     # the several-pedestrian cases: their first episode number, 16 each
+ALL = list(range(EPISODES))+[first+k for first in ADDED.values() for k in range(16)]     # the benchmark's 128
 NEAR = ('along', 'cross', 'head_on', 'behind')      # the starts 4.8 and 1.6 m before the slot
 SEED = 910000
 EXIT = os.environ.get('BENCH_EXIT', '1') != '0'      # pedestrians walk out and stay (the benchmark since 2026-11-30)
@@ -63,6 +76,9 @@ ROOM_BEHIND = 11.           # m of lot behind the car's start a pedestrian comin
 NEED = dict(head_on=ROOM_BEHIND, behind=6.5)        # m of lot behind the start a case asks for (behind: where its walker sets off)
 PROP_RUN = (16., 10.)       # m before the slot the prop cases start: as far as this, at least this
 PROP_BEHIND = 9.            # ... with this much lot behind the start (the rear inside, room to back for the detour)
+TWO_GAP = (8., 11.)         # m between the two of two_walkers along the car's line, all the way
+SIDE_OFF = (2.0, 2.4)       # m off the car's line: multi_walkers' pedestrian along the side of the aisle
+SIDE_LANE = (3.3, 7.6)      # u it keeps within: inside CROSS_ENDS, clear of the parked cars' fronts
 
 
 def start_v(start):
@@ -94,7 +110,12 @@ def kinds_of(number):
 
 
 def case(n):
-    """Episode n of the 96: (slot number 0..15, start index 0..5, kind, scenario seed)."""
+    """Episode n of ALL: (slot number 0..15, start index 0..5, kind, scenario seed)."""
+    if n >= EPISODES:       # a several-pedestrian case: slot number n - first, from that slot's head_on start
+        kind, first = next((k, f) for k, f in ADDED.items() if f <= n < f+16)
+        number = n-first
+        start = next(k for k, v in kinds_of(number).items() if v == 'head_on')
+        return number, start, kind, SEED+n
     number, start = (n//6) % 16, n % 6
     attempt = 0
     if os.path.exists(REROLLS):
@@ -104,8 +125,9 @@ def case(n):
 
 
 class ObstacleScene(scenes.NonYieldingWalkers):
-    """The pedestrians of one benchmark episode (kinds cross, head_on, behind, prop, prop_cross; `along` is
-    scenes.ParkingScenesWalker) and the car's start. The scene frame's v runs along the car's heading."""
+    """The pedestrians of one benchmark episode (kinds cross, head_on, behind, prop, prop_cross, two_walkers,
+    multi_walkers; `along` is scenes.ParkingScenesWalker) and the car's start. The scene frame's v runs along the car's
+    heading."""
 
     STAY = EXIT
 
@@ -134,6 +156,31 @@ class ObstacleScene(scenes.NonYieldingWalkers):
         self.kinds, self.paths, self.triggers, self.order, self.paces, self.plan, self.leads = [], {}, {}, [], {}, {}, {}
         side = rng.choice((-1., 1.))
         walkers = []
+        if kind == 'multi_walkers':
+            end = max(s0-12., self.back+.5)
+            u = line+side*rng.uniform(*HEAD_ON_OFF)
+            v0 = min(s0+rng.uniform(12., 16.), self.front-1.)
+            walkers.append(('front_0', [(u, v0), (u, end)], dict(kind='at_once'), rng.uniform(1., 1.4)))
+            us = min(max(line+side*rng.uniform(*SIDE_OFF), SIDE_LANE[0]), SIDE_LANE[1])
+            vs = min(s0+rng.uniform(18., 24.), self.front-1.)
+            walkers.append(('side_1', [(us, vs), (us, end)], dict(kind='at_once'), rng.uniform(1., 1.4)))
+            v = min(rng.uniform(max(s0+5., -2.), min(s0+10., 9.)), self.front-2.)
+            cside = rng.choice((-1., 1.))
+            trigger = dict(kind='v_at_least', v=v-rng.uniform(4., 6.5), stall_s=3., stall_after_s=5.)
+            there = CROSS_WALK if cside > 0 else CROSS_WALK[::-1]
+            walkers.append(('cross_2', [(there[0], v), (there[1], v)], trigger, rng.uniform(1., 1.5)))
+        elif kind == 'two_walkers':
+            # one pace for both; the second is set down at its start (the first's start + gap, the lot's front edge
+            # at most) and sets off once the first has walked gap past that start ('gap' trigger, step): the two
+            # come gap apart all the way, never side by side (one each side of the car's line: no way past)
+            end = max(s0-12., self.back+.5)
+            pace, gap = rng.uniform(1., 1.4), rng.uniform(*TWO_GAP)
+            first = min(s0+rng.uniform(11., 14.), self.front-1.)
+            second = min(first+gap, self.front-1.)
+            for i, (v0, sgn) in enumerate(((first, side), (second, -side))):
+                u = line+sgn*rng.uniform(*HEAD_ON_OFF)
+                trigger = dict(kind='at_once') if i == 0 else dict(kind='gap', name='front_0', gap=gap)
+                walkers.append(('front_{}'.format(i), [(u, v0), (u, end)], trigger, pace))
         if kind in ('cross', 'prop_cross'):
             # ahead of the car, past the static object if there is one; never beyond the lot's end
             lo, hi = (-3., 6.) if kind == 'prop_cross' else (max(s0+5., -2.), min(s0+10., 9.))
@@ -178,6 +225,8 @@ class ObstacleScene(scenes.NonYieldingWalkers):
                     self.paths[name] = scenes.trim_to_end_lane(self.paths[name], dy)
                 end = self.paths[name][-1]
                 self.paths[name] = self.paths[name]+scenes.exit_route(end[0], end[1], dy)
+            if trigger['kind'] == 'gap':     # from the start it really has (moved onto the end lane, above)
+                trigger = dict(trigger, v=f.local(*self.paths[name][0])[1]-trigger['gap'])
             self.plan[name], self.paces[name] = trigger, pace
             self.order.append(name)
             self.triggers[name] = dict(center_uv=[AISLE, s0], radius_m=0.)      # for the meta only
@@ -197,6 +246,18 @@ class ObstacleScene(scenes.NonYieldingWalkers):
                     self.hide(w)
         return failed
 
+    def step(self, t, ego, reversing):
+        # 'gap' (two_walkers): a walker sets off once the one it follows has walked to plan['v'] (its gap past this
+        # one's start) or is out of the scene
+        for w in self.walkers:
+            plan = self.plan.get(w['name'])
+            if w['phase'] == 'waiting' and plan and plan['kind'] == 'gap':
+                lead = next(o for o in self.walkers if o['name'] == plan['name'])
+                if lead['phase'] == 'cleared' or (lead['phase'] in ('walking', 'standing')
+                                                  and self.frame.local(*lead['position'])[1] <= plan['v']):
+                    self.plan[w['name']] = dict(plan, kind='at_once')
+        return scenes.NonYieldingWalkers.step(self, t, ego, reversing)
+
     def appear(self, w, ego_xy):
         if EXIT and w['name'].startswith('cross'):
             return True         # standing at its route's start since the episode began: it sets off from there
@@ -213,6 +274,6 @@ def make(slot, start, kind, seed, ego_start):
 
 if __name__ == '__main__':
     import collections
-    table = [case(n) for n in range(EPISODES)]
+    table = [case(n) for n in ALL]
     print(collections.Counter(k for _, _, k, _ in table))
     print(sorted(collections.Counter((k, s) for _, s, k, _ in table).items()))
