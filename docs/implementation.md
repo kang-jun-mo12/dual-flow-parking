@@ -19,7 +19,7 @@
 | 주차 궤적 생성기 | 학습, 고정 | `structure_flow/model.py`, `config.py`, `labels.py`, `model_server.py`, `plan_server.py`, `sync_flow/`, `k4_flow_solver/` | `weights/parking_model.pt` | 2,758,857 |
 | 충돌 없는 궤적 선택기 | 계산 | `structure_flow/scene_server.py` (`flow_plan`, `model_choice`) | | |
 | 경로 충돌 위험 예측기 | 학습 | `structure_flow/bev_arbiter.py`, `bev_arbiter_data.py` | `weights/arbiter.pt` | 756,019 |
-| 의도 조건부 회피 정책 | 학습 | `structure_flow/bev_flow.py`, `bev_flow_data.py`, `bev_flow_runtime.py` | `weights/avoidance_flow.pt` | 2,559,434 |
+| 회피 동작 생성기 | 학습 | `structure_flow/bev_flow.py`, `bev_flow_data.py`, `bev_flow_runtime.py` | `weights/avoidance_flow.pt` | 2,559,434 |
 | 주행 모드 전환기 | 규칙 | `structure_flow/supervisor.py` (`FlowDriver`), `relevance.py` (궤적을 따른 차의 위치 예측) | | |
 | 후보 동작 안전 필터 | 계산 | `structure_flow/evasion.py`, `safety.py` (차량 운동 모델) | | |
 | 경로 추종 제어기 | 계산 | `structure_flow/drive.py` (CARLA 주행 루프), `benchmark.py` (`Tracker`) | | |
@@ -28,7 +28,7 @@
 
 | 프로세스 | 하는 일 | Python |
 |---|---|---|
-| `structure_flow/system_server.py` | 인식 전체, 경로 충돌 위험 예측기, 의도 조건부 회피 정책, 후보 동작 안전 필터 (GPU) | 3.11 |
+| `structure_flow/system_server.py` | 인식 전체, 경로 충돌 위험 예측기, 회피 동작 생성기, 후보 동작 안전 필터 (GPU) | 3.11 |
 | `structure_flow/model_server.py` | 주차 궤적 생성기 (GPU) | 3.11 |
 | `structure_flow/scene_server.py` | 에피소드 장면 구성(주차 칸, 장애물, 보행자), 충돌 없는 궤적 선택기 | 3.11 |
 | `structure_flow/drive.py` | CARLA 클라이언트: 카메라, 주행 모드 전환기, 경로 추종 제어기 | 3.7 |
@@ -68,16 +68,16 @@ python tools/export_episodes.py runs/bench runs/bench_episodes.csv   # 에피소
 구성 요소 비교(ablation)는 같은 명령에 옵션만 더합니다.
 
 ```bash
-NOFLOW=1 ./run_benchmark.sh runs/abl_no_policy 2000                        # 회피 정책 없음
+NOFLOW=1 ./run_benchmark.sh runs/abl_no_policy 2000                        # 회피 동작 생성기 없음
 FLOW_RISK=rule FLOW_GATE_WALKERS=perceived ./run_benchmark.sh runs/abl_rule 2000   # 위험 예측기 대신 규칙 판정
 SYSTEM_ARGS="--evade 0" ./run_benchmark.sh runs/abl_short 2000             # 안전 필터 단기 검사만
 SYSTEM_ARGS="--evade -1" ./run_benchmark.sh runs/abl_no_filter 2000        # 안전 필터 없음
-FPS_YIELD=1 ./run_benchmark.sh runs/yield_rule 2000                        # 회피 정책 대신 양보(정지·대기) 규칙
+FPS_YIELD=1 ./run_benchmark.sh runs/yield_rule 2000                        # 회피 동작 생성기 대신 양보(정지·대기) 규칙
 ```
 
-`FPS_YIELD=1`은 회피 정책을 쓰지 않고, 카메라 인식으로 판정한 보행자나 통로의 정적 물체가 주차 계획의 3초 안에 걸리면 차를 세웁니다. 시스템 서버의 `yield_rule`과 감독기의 `yield_decide`에 있습니다. 시드는 `MODEL_ARGS="--seed 1"`처럼 주차 모델의 샘플링 시드로 바꿉니다.
+`FPS_YIELD=1`은 회피 동작 생성기를 쓰지 않고, 카메라 인식으로 판정한 보행자나 통로의 정적 물체가 주차 계획의 3초 안에 걸리면 차를 세웁니다. 시스템 서버의 `yield_rule`과 감독기의 `yield_decide`에 있습니다. 시드는 `MODEL_ARGS="--seed 1"`처럼 주차 모델의 샘플링 시드로 바꿉니다.
 
-자차 위치를 odometry로 추정하는 실험은 `ODOMETRY`로 켭니다. 값은 `바퀴 거리 스케일 오차(비율),요 레이트 바이어스(°/s),요 레이트 잡음(°/s, 1σ),바퀴 속도 잡음(비율, 1σ)`이고, 스케일 오차와 바이어스의 부호는 에피소드마다 무작위로 정합니다. 다섯 번째 값을 붙이면(`ODOMETRY=0.01,0.05,0.1,0.01,1`) 오차 크기는 그대로 두고 센서 오차의 난수만 바뀝니다. 시드 반복에는 이것을 회피 정책의 `SYSTEM_ARGS="--seed 1"`과 함께 씁니다. `frames.json`의 `est`에 추정 자세가, `meta.json`의 `odometry`에 설정과 뽑힌 오차가 남습니다.
+자차 위치를 odometry로 추정하는 실험은 `ODOMETRY`로 켭니다. 값은 `바퀴 거리 스케일 오차(비율),요 레이트 바이어스(°/s),요 레이트 잡음(°/s, 1σ),바퀴 속도 잡음(비율, 1σ)`이고, 스케일 오차와 바이어스의 부호는 에피소드마다 무작위로 정합니다. 다섯 번째 값을 붙이면(`ODOMETRY=0.01,0.05,0.1,0.01,1`) 오차 크기는 그대로 두고 센서 오차의 난수만 바뀝니다. 시드 반복에는 이것을 회피 동작 생성기의 `SYSTEM_ARGS="--seed 1"`과 함께 씁니다. `frames.json`의 `est`에 추정 자세가, `meta.json`의 `odometry`에 설정과 뽑힌 오차가 남습니다.
 
 ```bash
 ODOMETRY=0.01,0.05,0.1,0.01 ./run_benchmark.sh runs/odo_calibrated 2000   # 상대 위치 추정, 보정 센서
@@ -88,10 +88,10 @@ ODOMETRY=0.03,0.2,0.3,0.03 ./run_benchmark.sh runs/odo_low_grade 2000     # 상�
 
 ```bash
 ./run_collect.sh data/round0 0                              # 0회차: 전문가 주행
-./train_flow.sh train/flow0 data/round0                     # 회피 정책 학습
-./run_collect.sh data/round1 1 train/flow0/best.pt          # 1회차: 학습한 정책이 운전, 전문가가 라벨
+./train_flow.sh train/flow0 data/round0                     # 회피 동작 생성기 학습
+./run_collect.sh data/round1 1 train/flow0/best.pt          # 1회차: 학습한 생성기가 운전, 전문가가 라벨
 ./train_flow.sh train/flow1 data/round0 data/round1
 ./run_collect.sh data/round2 2 train/flow1/best.pt
-./train_flow.sh train/flow2 data/round0 data/round1 data/round2   # 최종 회피 정책
+./train_flow.sh train/flow2 data/round0 data/round1 data/round2   # 최종 회피 동작 생성기
 ./train_arbiter.sh train/risk data/round0 data/round1 data/round2  # 경로 충돌 위험 예측기
 ```

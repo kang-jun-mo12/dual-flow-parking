@@ -6,7 +6,7 @@
 
 <p align="center"><img src="docs/demo/carla_obstacle.webp" width="880" alt="CARLA run: static obstacle + crossing pedestrian"></p>
 
-<p align="center">Static obstacle + crossing pedestrian (benchmark n05, avoidance policy seed 1, 2× speed)</p>
+<p align="center">Static obstacle + crossing pedestrian (benchmark n05, avoidance motion generator seed 1, 2× speed)</p>
 
 <p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA run: pedestrian approaching from behind"></p>
 
@@ -44,29 +44,29 @@ Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the 
 | **DFP full system** | **361/384 (94.0%)** | **286/288** | **75/96** |
 | Rule verdict in place of the risk predictor | 361/384 (94.0%) | 286/288 | 75/96 |
 | Safety filter, short check only | 359/384 (93.5%) | 281/288 | 78/96 |
-| Avoidance policy, regression head | 355/384 (92.4%) | 280/288 | 75/96 |
-| Avoidance policy, CVAE head (post hoc) | 354/384 (92.2%) | 286/288 | 68/96 |
+| Avoidance motion generator, regression head | 355/384 (92.4%) | 280/288 | 75/96 |
+| Avoidance motion generator, CVAE head (post hoc) | 354/384 (92.2%) | 286/288 | 68/96 |
 | Odometry pose, calibrated sensors | 347/384 (90.4%) | 281/288 | 66/96 |
-| Avoidance policy, Diffusion head | 337/384 (87.8%) | 266/288 | 71/96 |
+| Avoidance motion generator, Diffusion head | 337/384 (87.8%) | 266/288 | 71/96 |
 | No intent stage + CVAE (post hoc) | 324/384 (84.4%) | 255/288 | 69/96 |
 | No intent stage + regression (post hoc) | 315/384 (82.0%) | 246/288 | 69/96 |
 | No intent stage | 305/384 (79.4%) | 235/288 | 70/96 |
 | No safety filter | 301/384 (78.4%) | 246/288 | 55/96 |
 | No intent stage + Diffusion (post hoc) | 295/384 (76.8%) | 228/288 | 67/96 |
-| Avoidance policy without DAgger | 253/384 (65.9%) | 207/288 | 46/96 |
+| Avoidance motion generator without DAgger | 253/384 (65.9%) | 207/288 | 46/96 |
 | Hybrid A* + replanning, true map | 209/384 (54.4%) | 178/288 | 31/96 |
 | Hybrid A* + replanning, perceived map | 204/384 (53.1%) | 178/288 | 26/96 |
 | Odometry pose, low-grade sensors | 170/384 (44.3%) | 154/288 | 16/96 |
 | DDP public checkpoint + yield rule | 85/384 (22.1%) | 85/288 | 0/96 |
-| No avoidance policy (parking trajectory generator only) | 68/384 (17.7%) | 64/288 | 4/96 |
+| No avoidance motion generator (parking trajectory generator only) | 68/384 (17.7%) | 64/288 | 4/96 |
 | Single model for parking and avoidance | 56/384 (14.6%) | 54/288 | 2/96 |
 | Our parking trajectory generator + yield rule | 50/384 (13.0%) | 50/288 | 0/96 |
 
 A difference counts only above 2 percentage points with a paired McNemar p < 0.05, a rule set before the measurements. By that rule the rule verdict, the short safety check and the regression and CVAE heads are not distinguishable from the full system; every other configuration parks less. Post hoc: added after the first results were seen. See [Obstacle benchmark](docs/obstacle_benchmark.md) for the definition and the full comparison.
 
-Two pedestrians walking at the car one after the other (30/48) is the hardest case for every configuration. Without the avoidance policy the parking trajectory generator parks 17.7%, and a single model trained for both parking and avoidance 14.6%. Hybrid A* replanned every second parks 53–54% with either the perceived or the true map and cannot step aside from a pedestrian walking at the car. Removing the intent stage lowers the avoidance policy to 76.8–84.4% whatever its generator (Diffusion, regression, CVAE). See [search-based planning and other avoidance designs](docs/obstacle_benchmark.md#비교-탐색-기반-계획과-회피-정책의-다른-설계-same).
+Two pedestrians walking at the car one after the other (30/48) is the hardest case for every configuration. Without the avoidance motion generator the parking trajectory generator parks 17.7%, and a single model trained for both parking and avoidance 14.6%. Hybrid A* replanned every second parks 53–54% with either the perceived or the true map and cannot step aside from a pedestrian walking at the car. Removing the intent stage lowers the avoidance motion generator to 76.8–84.4% whatever its generator (Diffusion, regression, CVAE). See [search-based planning and other avoidance designs](docs/obstacle_benchmark.md#비교-탐색-기반-계획과-회피-동작-생성기의-다른-설계-same).
 
-The two yield-rule baselines stop and wait while a perceived pedestrian or obstacle is in the parking plan's way, with no avoidance policy. Neither passes a pedestrian walking at the car or an obstacle blocking the aisle, and neither parks any several-pedestrian episode. DDP runs from its official code and weights; without obstacles it parks 21/24 here (87.5%), as in its own evaluation (88.3%). See [yield-rule baselines](docs/obstacle_benchmark.md#비교-주차-모델에-양보-규칙을-붙인-경우-same).
+The two yield-rule baselines stop and wait while a perceived pedestrian or obstacle is in the parking plan's way, with no avoidance motion generator. Neither passes a pedestrian walking at the car or an obstacle blocking the aisle, and neither parks any several-pedestrian episode. DDP runs from its official code and weights; without obstacles it parks 21/24 here (87.5%), as in its own evaluation (88.3%). See [yield-rule baselines](docs/obstacle_benchmark.md#비교-주차-모델에-양보-규칙을-붙인-경우-same).
 
 In these runs the system reads the ego pose from the simulator. Given the goal slot once at the start and then tracking its pose relative to the start by wheel odometry and a yaw-rate sensor (dead reckoning, calibrated-sensor noise), the full system parks 347/384 (90.4%); 281/288 in the six base cases, close to the simulator pose's 286/288, but 66/96 against 75/96 in the several-pedestrian cases. The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
 
@@ -74,7 +74,7 @@ In these runs the system reads the ego pose from the simulator. Given the goal s
 
 DFP parks a car in reverse into a goal slot in a CARLA parking lot while avoiding pedestrians and static obstacles. Its inputs are six surround-view cameras and the vehicle state (pose and speed, read from the simulator or estimated by odometry); no path optimiser or search (such as A*) runs while driving.
 
-Parking is handled by the **parking trajectory generator** and avoidance by the **intent-conditioned avoidance policy**; both are flow-matching generative models. The **path conflict risk predictor** estimates whether the current parking path will be blocked, and the **driving mode switcher** uses that estimate to decide which of the two drives.
+Parking is handled by the **parking trajectory generator** and avoidance by the **avoidance motion generator**; both are flow-matching generative models. The **path conflict risk predictor** estimates whether the current parking path will be blocked, and the **driving mode switcher** uses that estimate to decide which of the two drives.
 
 <p align="center"><img src="docs/figures/system_overview.png" width="100%" alt="DFP system overview"></p>
 <p align="center">System overview, drawn from the real data of one decision step (0.2 s). Flame: trained in this work; snowflake: pretrained and frozen; gear: rule or geometry.</p>
@@ -89,7 +89,7 @@ Parking is handled by the **parking trajectory generator** and avoidance by the 
 | Decision | Parking trajectory generator | Flow matching over the trajectory structure and its spline segments; 8 candidates, replanned every 1.6 s (trained) |
 | | Collision-free trajectory selector | Keeps candidates that stop in the slot and clear parked cars; takes the medoid |
 | | Path conflict risk predictor | P(pedestrian), P(obstacle) on the selected path within 3 s (trained) |
-| | Intent-conditioned avoidance policy | Chooses one of 8 avoidance intents, then generates 0.8 s action chunks by flow matching (trained) |
+| | Avoidance motion generator | Chooses one of 8 avoidance intents, then generates 0.8 s action chunks by flow matching (trained) |
 | Execution | Driving mode switcher | Switches between parking and avoidance with hysteresis; decides when parking resumes |
 | | Candidate action safety filter | Rolls the 8 candidates out 4 s ahead and runs the first safe one |
 | | Path tracking controller | Follows the parking path and its speed profile |
