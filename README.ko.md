@@ -116,6 +116,7 @@ RTX 5070 Ti에서 결정 1회는 평균 160 ms(95% 203 ms), 주차 궤적 계획
 | [장애물 없는 DDP 주차 벤치마크](docs/ddp_benchmark.md) | 주차 궤적 생성기와 공개 체크포인트 비교, Euler 스텝·재계획 간격, 출력 방식 비교 |
 | [장애물 확장 DDP 주차 벤치마크](docs/obstacle_benchmark.md) | 벤치마크 정의, 시드 3개 결과, 구성 요소 비교, 단일 모델 비교, 양보 규칙 기준선(DDP 포함), Hybrid A*·회피 동작 생성기 설계 비교, 자차 위치 오차 견고성, 측정 기록 |
 | [무작위 경로 보행자 DDP 주차 벤치마크](docs/random_pedestrian_benchmark.md) | 무작위 경로·역할의 Social Force 보행자, 장면 세트 3개, 구성 5개, 역할별 결과, 측정 기록 |
+| [학습 데이터](docs/training_data.md) | 회피 동작 생성기, 경로 충돌 위험 예측기, BEV 점유·움직임 추정 네트워크의 학습 데이터(Release training-data-v1), 배열 형식, 학습 명령 |
 | [구현과 실행](docs/implementation.md) | 파일, 가중치, 프로세스, 실행·학습 명령 |
 | [벤치마크 96회 주행 영상](docs/benchmark_gifs/README.md) | 사례 6종 Same 96회(시드 0)를 위에서 본 GIF |
 | [실험 기록](docs/experiments/) | DDP·CAA-Policy 공개 체크포인트 평가, Euler·재계획 실험 |

@@ -103,3 +103,5 @@ python tools/sfm_sim.py runs/sfm --k 0 --car cautious                           
 ./train_flow.sh train/flow2 data/round0 data/round1 data/round2   # 최종 회피 동작 생성기
 ./train_arbiter.sh train/risk data/round0 data/round1 data/round2  # 경로 충돌 위험 예측기
 ```
+
+공개 가중치를 학습한 데이터(회피 동작 생성기, 경로 충돌 위험 예측기, BEV 점유·움직임 추정 네트워크)는 [학습 데이터](training_data.md)에서 받을 수 있습니다. 이 데이터로는 수집 없이 바로 학습할 수 있습니다.

@@ -118,6 +118,7 @@ The detailed documents are written in Korean.
 | [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
 | [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition incl. the several-pedestrian cases, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), Hybrid A* and avoidance-design comparison, robustness to ego pose error, raw records |
 | [Random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) | Social-force pedestrians with random routes and roles on the DDP frame, three scene sets, five configurations, per-role results, raw records |
+| [Training data](docs/training_data.md) | Training data of the avoidance motion generator, the path conflict risk predictor and the BEV occupancy & motion network (Release training-data-v1), array formats, training commands |
 | [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
 | [Benchmark GIFs](docs/benchmark_gifs/README.md) | The 96 episodes of the six base cases (Same, seed 0) from above |
 | [Experiment notes](docs/experiments/) | DDP and CAA-Policy checkpoint evaluations, Euler and replanning sweep |
