@@ -1,4 +1,5 @@
-"""Results of the obstacle benchmark on the DDP frame (drive.py --walkers ddpobs), in the DDP evaluator's terms.
+"""Results of the obstacle benchmark on the DDP frame (drive.py --walkers ddpobs, or the random-route pedestrians of
+--walkers sfmrand, whose case is the pedestrians' roles joined by '+'), in the DDP evaluator's terms.
   success       the run ended parked (1 s settled) in the DDP evaluator's goal box: |dx| <= 1 m, |dy| <= 0.6 m, yaw error
                 <= 10 deg (actor origin against the slot spot)
   within 30 s   the same, reached by the DDP evaluator's 30 s limit (the benchmark's own limit is the run's, 90 s)
@@ -24,7 +25,10 @@ def load(run):
         except Exception:
             continue
         r = m['result']
-        row = dict(n=m['n'], slot=m['slot'], start=m['start_index'], kind=m.get('case'), outcome=r['outcome'], reason=r.get('reason'),
+        kind = m.get('case')
+        if m.get('walker_scene') == 'sfmrand':      # random-route pedestrians: each pedestrian's role, joined by '+'
+            kind = '+'.join(s['role'] for s in ((m.get('scenario') or {}).get('hardcore') or {}).get('sfm') or [])
+        row = dict(n=m['n'], slot=m['slot'], start=m['start_index'], kind=kind, outcome=r['outcome'], reason=r.get('reason'),
                    time=r.get('time'), seconds=r.get('sim_seconds'), collisions=r.get('collisions', []), attempt=m.get('attempt', 0),
                    lost=(r.get('sources') or {}).get('lost', 0))
         frames = os.path.join(os.path.dirname(path), 'frames.json')

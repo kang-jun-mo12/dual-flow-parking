@@ -46,6 +46,7 @@ import benchmark
 from benchmark import carla, np, Tracker, WEATHERS, MOUNTS, CAMERAS, SPOTS, SPOT_Z, EGO_X, EGO_Z, REAR_OFFSET
 from social_force import SFM_CONFIG, WalkingGrid, acceleration_terms, integrate_velocity, update_detour
 import scenes
+import sfm_scene
 import bench_scenes
 import supervisor
 
@@ -352,6 +353,11 @@ class Collector:
             number, start_index, case, bench_seed = bench_scenes.case(n)
             bench_seed += 1000*attempt
             slot, seed = benchmark.GOAL_INDICES[number], 66+number
+        elif args.walkers == 'sfmrand':     # random-route pedestrians (sfm_scene.py) on the DDP evaluator's slot, start
+            # and parked cars of the obstacle benchmark's episode n; no props
+            number, start_index, _, _ = bench_scenes.case(n)
+            bench_seed = sfm_scene.scene_seed(n)
+            slot, seed = benchmark.GOAL_INDICES[number], 66+number
         elif args.walkers == 'stagegrid':
             slot, start_index, seed = args.slots[(7*n+3) % len(args.slots)], 0, 300000+n
         else:
@@ -369,6 +375,7 @@ class Collector:
         # 'cases': the fixed Flow collection cases in turn (scenes.FLOW_CASES), the slot from the schedule
         ddp_start = (EGO_X, SPOTS[slot][1]-8+3.2*start_index, 90. if start_index < 3 else -90.)
         hard = (bench_scenes.make(slot, start_index, case, bench_seed, ddp_start) if scene == 'ddpobs' else
+                sfm_scene.SfmScene(slot, start_index, bench_seed, ddp_start) if scene == 'sfmrand' else
                 scenes.ParkingScenesWalker(ddp_start, 500000+n) if scene == 'parkingscenes' else
                 scenes.NonYieldingWalkers(slot, seed, behind_demo=scene == 'behind_demo', case=case, flip=flip)
                 if scene in ('nonyield', 'behind_demo', 'cases') else
@@ -403,12 +410,12 @@ class Collector:
                               start=[sx, sy, math.radians(syaw)], goal=list(goal),
                               parked=[[p['x'], p['y'], math.radians(p['yaw']), p['length'], p['width']] for p in parked],
                               plain=scene != 'teacher',
-                              prop_count=hard.prop_count if scene == 'ddpobs' else 0 if scene in ('parkingscenes', 'stagegrid')
+                              prop_count=hard.prop_count if scene == 'ddpobs' else 0 if scene in ('parkingscenes', 'stagegrid', 'sfmrand')
                               else None if case is None else scenes.FLOW_CASES[case][1]))
         meta = dict(name=name, n=n, slot=slot, start_index=start_index, flip=flip, seed=seed, start=[sx, sy, syaw], goal=list(goal),
                     weather=args.weather, benchmark_slot=slot in benchmark.GOAL_INDICES, parked=parked,
                     port=args.port, renderer=args.renderer, walker_scene=scene, flow=bool(self.flow), case=case)
-        if scene == 'ddpobs':
+        if scene in ('ddpobs', 'sfmrand'):
             meta.update(bench_seed=bench_seed, attempt=attempt)
         timing = dict(setup=time.time()-began)
         if not setup['ok']:
@@ -443,6 +450,8 @@ class Collector:
                         return actor
                 return None
             if hard:
+                if scene == 'sfmrand':
+                    hard.parked = [(p['x'], p['y'], math.radians(p['yaw']), p['length'], p['width']) for p in parked]
                 missing = hard.spawn(spawn, self.walker_bps, rng)
                 found = None if missing else hard.walkers
             elif scene == 'stagegrid':
@@ -550,7 +559,7 @@ class Collector:
                 # the teacher plans again from where the car is once it lets go
                 was = flowing
                 flowing = flow.update(t, s_transform, s_speed, applied, walkers, tracker, track_steer,
-                                      futures=hard.futures(transform) if isinstance(hard, (scenes.NonYieldingWalkers, scenes.ParkingScenesWalker)) else None)
+                                      futures=hard.futures(transform) if isinstance(hard, (scenes.NonYieldingWalkers, scenes.ParkingScenesWalker, sfm_scene.SfmScene)) else None)
                 if flowing:
                     handed_at = None
                 if was and not flowing:
@@ -711,11 +720,12 @@ class Collector:
                     props=[self.box(a) for a in props], walkers=[dict(self.box(w['actor']), t0=w['t0'], stop=w['stop'], x0=w['x'], y0=w['y'], vx=w['vx'], vy=w['vy'],
                                    goal=list(w['goal']), arrived=w['arrived'], waiting_ticks=w['waiting_ticks'],
                                    detour_count=w['detour_count'], navigation_status=w['navigation_status'],
-                                   scene=w.get('scene', 'teacher'), model='social_force '+SFM_CONFIG['version']) for w in walkers],
+                                   scene=w.get('scene', 'teacher'), model='ped_sfm' if w.get('scene') == 'sfmrand' else 'social_force '+SFM_CONFIG['version']) for w in walkers],
                     scenario=dict(walker=setup['walker'], route_info=setup['route_info'], detour=setup['detour'],
                                   scenario_seconds=setup['scenario_seconds'],
                                   hardcore=dict(events=hard.events, triggers=hard.triggers, order=hard.order,
-                                                v_sign=hard.frame.v_sign, kept_free=len(keep_free)) if hard else None))
+                                                v_sign=hard.frame.v_sign, kept_free=len(keep_free),
+                                                sfm=hard.record() if scene == 'sfmrand' else None) if hard else None))
         timing.update(drive=time.time()-began-timing['setup']-timing['spawn'], ticks=tick_seconds, teacher=teacher_seconds)
         if perceive_seconds:
             timing['perceive'] = perceive_seconds
@@ -892,7 +902,7 @@ def main():
     parser.add_argument('--renderer', default='opengl')
     parser.add_argument('--depth', type=int, default=1, help='also save the 6 depth cameras (depth_*) the CAA / DDP depth loss uses')
     parser.add_argument('--watch', action='store_true', help='demo: top-down view over the car in the server window, real time')
-    parser.add_argument('--walkers', default='teacher', choices=('teacher', 'ped_crossing', 'ped_front_clear', 'training', 'hardcore', 'head_on', 'nonyield', 'behind_demo', 'cases', 'parkingscenes', 'stagegrid', 'ddpobs'),
+    parser.add_argument('--walkers', default='teacher', choices=('teacher', 'ped_crossing', 'ped_front_clear', 'training', 'hardcore', 'head_on', 'nonyield', 'behind_demo', 'cases', 'parkingscenes', 'stagegrid', 'ddpobs', 'sfmrand'),
                         help="the teacher's walker scenario, or a pedestrian scene of the dynamic Flow's training (training: "
                              "either, per episode); the latter two come without props and the teacher plans without them")
     parser.add_argument('--flow-port', type=int, default=0, help='dynamic-avoidance Flow worker (supervisor.py); 0: none')

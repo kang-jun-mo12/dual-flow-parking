@@ -7,6 +7,9 @@
 #   EPISODES.json a JSON list of episode numbers (default: all 128 - 0..95, 96..111, 128..143; bench_scenes.ALL)
 #   ORACLE=1      the privileged teacher (training/teacher.py, reads the simulator's objects) drives every take-over
 #                 instead of the avoidance Flow: the check that every episode can be parked (tools/bench_verify.py)
+#   WALKERS=sfmrand  the random-route pedestrian benchmark instead (scripts/structure_flow/sfm_scene.py, ped_sfm.py):
+#                 the DDP evaluation's 96 episodes (default list 0..95) with 2-4 social-force pedestrians, no props;
+#                 SFM_SCENE_SEED=K picks the scene set K (repetition K: SFM_SCENE_SEED=K SYSTEM_ARGS="--seed K")
 #   IMAGES=1      also save the 6 camera images at 10 Hz (camera_*/NNNN.png; TOP_VIEW=1 adds a camera from above, CHASE_VIEW=1 one behind and above the car, CHASE_FRONT=1 keeps it in front looking back)
 # Ablations (README, the component comparison):
 #   NOFLOW=1                   no avoidance policy: the parking trajectory generator alone (no system server)
@@ -25,6 +28,8 @@ W="$ROOT/weights"
 [ -f "$W/ddp_frontend.pt" ] || { echo "weights/ddp_frontend.pt is missing: download it from the Release (README)"; exit 1; }
 if [ -n "$CELLS" ]; then
   LIST=$($PY311 -c "import json,sys;print(' '.join(map(str,json.load(open(sys.argv[1])))))" "$CELLS" | tr -d '\r')
+elif [ "$WALKERS" = "sfmrand" ]; then
+  LIST=$(seq 0 95 | tr '\n' ' ')
 else
   LIST=$(cd "$ROOT/scripts/structure_flow" && $PY311 -c "import bench_scenes;print(' '.join(map(str,bench_scenes.ALL)))" | tr -d '\r')
 fi
@@ -56,7 +61,7 @@ ready "$OUT/scene.log" "listening" $SCENE
 
 drive() {       # drive N [--fresh]: one episode
   $PY37 -u structure_flow/drive.py "$OUT" --port "$PORT" --server-port 6315 --first "$1" --last $(($1+1)) --count 1 \
-    --renderer dx --depth 0 --images ${IMAGES:-0} --walkers ddpobs --weather same --flow-port $FLOW_PORT $2 2>&1 \
+    --renderer dx --depth 0 --images ${IMAGES:-0} --walkers ${WALKERS:-ddpobs} --weather same --flow-port $FLOW_PORT $2 2>&1 \
     | grep -v "^WARNING" | tee -a "$OUT/client.log" | grep "^ep"
 }
 for n in $LIST; do

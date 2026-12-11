@@ -84,6 +84,14 @@ ODOMETRY=0.01,0.05,0.1,0.01 ./run_benchmark.sh runs/odo_calibrated 2000   # 상�
 ODOMETRY=0.03,0.2,0.3,0.03 ./run_benchmark.sh runs/odo_low_grade 2000     # 상대 위치 추정, 저정밀 센서 (오차 약 3배)
 ```
 
+[무작위 경로 보행자 벤치마크](random_pedestrian_benchmark.md)는 `WALKERS=sfmrand`로 돌립니다. 장면은 `scripts/structure_flow/sfm_scene.py`, 보행자 모델은 `scripts/structure_flow/ped_sfm.py`에 있습니다. 반복 K는 장면 세트 K와 샘플링 시드 K를 짝지어 씁니다. 장면은 CARLA 없이 `tools/sfm_sim.py`로 미리 볼 수 있습니다. 이 도구는 기록된 주행을 그대로 재생하거나, 보행자 앞에서 서 주는 차로 재생합니다.
+
+```bash
+WALKERS=sfmrand ./run_benchmark.sh runs/sfm 2000                                          # 96회, 장면 세트 0
+WALKERS=sfmrand SFM_SCENE_SEED=1 SYSTEM_ARGS="--seed 1" ./run_benchmark.sh runs/sfm_seed1 2000
+python tools/sfm_sim.py runs/sfm --k 0 --car cautious                                     # CARLA 없이 장면 점검
+```
+
 ## 학습
 
 ```bash

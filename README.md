@@ -24,7 +24,7 @@
 
 ## Results
 
-Both benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the Town04_Opt parking lot in CARLA 0.9.11, 16 goal slots and 6 start positions.
+All three benchmarks use the evaluation setting of Dino-Diffusion Parking (DDP): the Town04_Opt parking lot in CARLA 0.9.11, 16 goal slots and 6 start positions.
 
 **DDP parking benchmark without obstacles.** The parking trajectory generator alone, run through the DDP evaluation in its three weathers (Same, Mild, Large). Target success rate (TSR) over 384 episodes per weather.
 
@@ -70,6 +70,18 @@ The two yield-rule baselines stop and wait while a perceived pedestrian or obsta
 
 In these runs the system reads the ego pose from the simulator. Given the goal slot once at the start and then tracking its pose relative to the start by wheel odometry and a yaw-rate sensor (dead reckoning, calibrated-sensor noise), the full system parks 347/384 (90.4%); 281/288 in the six base cases, close to the simulator pose's 286/288, but 66/96 against 75/96 in the several-pedestrian cases. The DDP evaluator itself feeds noise-free ego motion. See [robustness to ego pose error](docs/obstacle_benchmark.md#자차-위치-추정-오차에-대한-견고성-same).
 
+**DDP parking benchmark with random-route pedestrians.** To check that the results do not hold only for the obstacle benchmark's rule-placed cases, a second extension draws the pedestrians from a scene seed: the DDP evaluation's 96 episodes (no props) with 2-4 pedestrians each, walking by a social force model (Helbing & Molnár 1995, headed form) on A* routes. Every pedestrian waits beside the car's way and sets off from where the car actually is, so that it reaches its crossing as the car does (crossing, a pair side by side, stepping out from between parked cars, standing in the aisle, passing behind the reversing car). Pedestrians do not yield to or step aside from a moving car, so a car that does not stop or avoid hits them. Each repetition uses a different scene set (288 different scenes); all configurations see the same scenes.
+
+| Configuration | Total | Within 30 s | Pedestrian collisions | Stuck |
+|---|---|---|---|---|
+| **DFP full system** | **262/288 (91.0%)** | 31 | 15 | 8 |
+| Avoidance motion generator, regression head | 255/288 (88.5%) | 35 | 16 | 14 |
+| DDP public checkpoint + yield rule | 249/288 (86.5%) | 124 | 7 | 31 |
+| Avoidance motion generator, Diffusion head | 240/288 (83.3%) | 31 | 10 | 35 |
+| Avoidance motion generator, CVAE head | 238/288 (82.6%) | 29 | 13 | 33 |
+
+By the same rule as above the regression head (p = 0.35) and DDP + yield rule (p = 0.098) are not distinguishable from the full system, and the Diffusion and CVAE heads park less (p = 0.0054, 0.0018), stuck in most of their failures. Here pedestrians pass and leave rather than walk at the car or block the aisle, so stopping and waiting solves many scenes and DDP + yield rule parks far more than in the obstacle benchmark. See [random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md).
+
 ## Overview
 
 DFP parks a car in reverse into a goal slot in a CARLA parking lot while avoiding pedestrians and static obstacles. Its inputs are six surround-view cameras and the vehicle state (pose and speed, read from the simulator or estimated by odometry); no path optimiser or search (such as A*) runs while driving.
@@ -105,6 +117,7 @@ The detailed documents are written in Korean.
 | [Architecture and modules](docs/architecture.md) | Every module, the internal architecture of the four trained models, labels and training, the decision cycle, run time |
 | [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
 | [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition incl. the several-pedestrian cases, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), Hybrid A* and avoidance-design comparison, robustness to ego pose error, raw records |
+| [Random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) | Social-force pedestrians with random routes and roles on the DDP frame, three scene sets, five configurations, per-role results, raw records |
 | [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
 | [Benchmark GIFs](docs/benchmark_gifs/README.md) | The 96 episodes of the six base cases (Same, seed 0) from above |
 | [Experiment notes](docs/experiments/) | DDP and CAA-Policy checkpoint evaluations, Euler and replanning sweep |
