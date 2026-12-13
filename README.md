@@ -8,6 +8,10 @@
 
 <p align="center">Random-route pedestrians: going round a pedestrian coming along the aisle, then parking (<a href="docs/random_pedestrian_benchmark.md">random-route pedestrian benchmark</a>, scene set 2, n76, 2× speed)</p>
 
+<p align="center"><img src="docs/demo/carla_sfm_crowd.webp" width="880" alt="CARLA run: six random-route pedestrians overlapping one after another, the car keeps avoiding, then parks"></p>
+
+<p align="center">Six random-route pedestrians overlapping one after another: the car keeps avoiding them, then parks (scene set 1, n38, 2× speed)</p>
+
 <p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA run: pedestrian approaching from behind"></p>
 
 <p align="center">Pedestrian approaching from behind (benchmark n14, 2× speed)</p>
