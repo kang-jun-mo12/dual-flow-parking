@@ -4,19 +4,15 @@
 
 [English README](README.md)
 
-<p align="center"><img src="docs/demo/carla_sfm_steer_a.webp" width="880" alt="CARLA 주행: 무작위 경로 보행자를 핸들을 꺾어 피하며 지나간 뒤 주차"></p>
-
-<p align="center">무작위 경로 보행자를 핸들을 꺾어 피하며 지나간 뒤 주차 (<a href="docs/random_pedestrian_benchmark.md">무작위 경로 보행자 벤치마크</a> 장면 세트 2, n11, 주차 64.3초, 2배속)</p>
-
 <p align="center"><img src="docs/demo/carla_sfm_steer_b.webp" width="880" alt="CARLA 주행: 무작위 경로 보행자를 핸들을 꺾어 피하며 지나간 뒤 주차"></p>
 
-<p align="center">무작위 경로 보행자를 핸들을 꺾어 피하며 지나간 뒤 주차 (장면 세트 1, n21, 주차 51.4초, 2배속)</p>
+<p align="center">무작위 경로 보행자를 핸들을 꺾어 피하며 지나간 뒤 주차 (<a href="docs/random_pedestrian_benchmark.md">무작위 경로 보행자 벤치마크</a> 장면 세트 1, n21, 주차 51.4초, 2배속)</p>
 
 <p align="center"><img src="docs/demo/carla_sfm_steer_c.webp" width="880" alt="CARLA 주행: 무작위 경로 보행자를 핸들을 꺾어 피하며 지나간 뒤 주차"></p>
 
 <p align="center">무작위 경로 보행자를 핸들을 꺾어 피하며 지나간 뒤 주차 (장면 세트 2, n30, 주차 40.2초, 2배속)</p>
 
-<p align="center">위 세 영상은 벤치마크 측정 기록(차와 보행자의 위치)을 CARLA에서 그대로 재생해 찍었습니다.</p>
+<p align="center">위 두 영상은 벤치마크 측정 기록(차와 보행자의 위치)을 CARLA에서 그대로 재생해 찍었습니다.</p>
 
 <p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA 주행: 후방 접근 보행자"></p>
 

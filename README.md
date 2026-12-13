@@ -4,19 +4,15 @@
 
 [한국어 README](README.ko.md)
 
-<p align="center"><img src="docs/demo/carla_sfm_steer_a.webp" width="880" alt="CARLA run: steering round random-route pedestrians, then parking"></p>
-
-<p align="center">Steering round random-route pedestrians, then parking (<a href="docs/random_pedestrian_benchmark.md">random-route pedestrian benchmark</a>, scene set 2, n11, parked in 64.3 s, 2× speed)</p>
-
 <p align="center"><img src="docs/demo/carla_sfm_steer_b.webp" width="880" alt="CARLA run: steering round random-route pedestrians, then parking"></p>
 
-<p align="center">Steering round random-route pedestrians, then parking (scene set 1, n21, parked in 51.4 s, 2× speed)</p>
+<p align="center">Steering round random-route pedestrians, then parking (<a href="docs/random_pedestrian_benchmark.md">random-route pedestrian benchmark</a>, scene set 1, n21, parked in 51.4 s, 2× speed)</p>
 
 <p align="center"><img src="docs/demo/carla_sfm_steer_c.webp" width="880" alt="CARLA run: steering round random-route pedestrians, then parking"></p>
 
 <p align="center">Steering round random-route pedestrians, then parking (scene set 2, n30, parked in 40.2 s, 2× speed)</p>
 
-<p align="center">These three videos replay the benchmark logs (car and pedestrian positions) in CARLA.</p>
+<p align="center">These two videos replay the benchmark logs (car and pedestrian positions) in CARLA.</p>
 
 <p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA run: pedestrian approaching from behind"></p>
 
