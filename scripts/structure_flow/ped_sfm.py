@@ -1,12 +1,17 @@
 """Social-force pedestrians for the random-route pedestrian benchmark (drive.py --walkers sfmrand, sfm_scene.py).
 
-Model. The social force model of Helbing & Molnar (1995): a pedestrian accelerates towards its desired velocity
-(relaxation time TAU) and is pushed off other pedestrians, obstacles and the car by exponential repulsions, weaker for
-what lies behind it (anisotropy LAMBDA). The forces are applied in a headed form, after the idea of the headed social
-force model (Farina et al. 2017): the pedestrian has a heading and a forward speed >= 0; the force along the heading
-changes the speed (bounded acceleration and braking), its direction turns the heading (bounded turn rate). Pushed from
-the front a pedestrian slows, stops and turns - it never walks backwards or slides sideways ("moonwalk"), and two
-pedestrians do not bounce off each other like magnets.
+Model. The pedestrian interaction law of Moussaid, Helbing, Garnier, Johansson, Combe and Theraulaz (2009, Proc. R. Soc.
+B 276, 2755-2762), in a headed update. A pedestrian relaxes towards its desired velocity with the time TAU; from each
+other pedestrian j it feels, with D = lambda (v_i - v_j) + e_ij (e_ij the unit vector from i to j), t = D / |D|, n its
+normal, B = gamma |D|, d the distance of the centres and theta the angle from t to e_ij (+ eps B: a bias to the right),
+    f_ij = -A exp(-d / B) [exp(-(n' B theta)^2) t + sign(theta) exp(-(n B theta)^2) n]       (Eqs. 4-6)
+a slowing part along t and a turning part along n; from parked cars and lamp posts a wall force a exp(-d / b) along
+their normal, d measured from the pedestrian's edge (the wall law of the paper, after Johansson et al. 2007). The
+paper's values (tau 0.54 s, A 4.5 m/s2, gamma 0.35, n 2, n' 3, lambda 2, a 3 m/s2, b 0.1 m) are in PARAMS; the desired
+speeds (N(1.29, 0.19) m/s) are drawn in sfm_scene. The forces are applied in a headed form (after the headed social
+force model of Farina et al. 2017; ours, not the paper's): the pedestrian has a heading and a forward speed >= 0, the
+force along the heading changes the speed (bounded by accel and brake_force), its direction turns the heading (bounded
+turn rate). Pushed from the front a pedestrian slows, stops and turns - it never walks backwards or slides sideways.
 
 Routes. A pedestrian walks a route found on a grid of the lot (A*, kept clear of parked cars and lamp posts, the goal
 slot closed, paths kept away from the cars where there is room), string-pulled and smoothed, by a carrot ahead on it.
@@ -14,10 +19,18 @@ slot closed, paths kept away from the cars where there is room), string-pulled a
 The car (avoid_car 0, the default and the benchmark's setting). A pedestrian does not yield to, stop short of or step
 aside from a MOVING car, and the car pushes no one: a car that does not stop for a pedestrian hits it. A STANDING car
 (slower than car_standing) is walked round - the route found again with the car as an obstacle - and never walked
-into, so car and pedestrian never wait for each other. avoid_car 1 adds a behaviour layer for a gentler crowd: an
-attentive pedestrian yields to a moving car that would reach its way within yield_horizon s, every pedestrian stops
-short of the car's stopping zone (reaction time stop_react plus braking at stop_decel), steps aside from a slow car
-(closing speed <= evade_speed_max), and a standing car repels.
+into, so car and pedestrian never wait for each other. Two kinds of pedestrian go further:
+  - blind (Pedestrian.blind): while the car drives along the aisle (not backing, its heading within acos(cos) of the
+    aisle) it walks on as if the car were not there - no going round a standing car, no stopping short of its body: it
+    walks into a car that only stops. Once the car turns into its slot or backs it is as any other.
+  - on an errand (Pedestrian.mill with errand): it walks to its place without standing still (it keeps walking through
+    its turns) and then out to an exit away from the car (mill_step); held up, it goes round as any other; it keeps out
+    of the moving car's body where the car is now (it does not walk into the car's side), not out of where the car is
+    going. (Milling without an errand - place to place round the car, heading elsewhere when held up - is not used by
+    the benchmark.)
+avoid_car 1 adds a behaviour layer for a gentler crowd: an attentive pedestrian yields to a moving car that would reach
+its way within yield_horizon s, every pedestrian stops short of the car's stopping zone (reaction time stop_react plus
+braking at stop_decel), steps aside from a slow car (closing speed <= evade_speed_max), and a standing car repels.
 
 Among themselves: two pedestrians held up face to face (a narrow gap): after MAKE_WAY_AFTER s the one later in the list
 steps aside and goes round; one held up by a pedestrian standing still goes round it. A hard check: a pedestrian never
@@ -28,14 +41,14 @@ Setting off. A pedestrian stands where it waits until its trigger (Pedestrian.tr
 gets to a point on the car's way as the car does: the car's distance to the point along its motion over its speed is
 within lead s; not while the point is behind the car or more than 4 m to its side), 'car_near' (the moving car's front,
 or rear when backing, within dist of a point) or 'reversing' (the car backing with its rear lo..hi m from a point).
-One the car stands by for 3 s sets off anyway. On the way: pauses (standing in the aisle, a hesitating pedestrian) and
-balking (a step back after hesitating), its own acceleration (a running child), its own walk map (one walking across
-the slot's mouth); given up on its way, it walks to the nearest exit away from the car.
+One the car stands by for 3 s sets off anyway. On the way: pauses and balking (a step back after hesitating), its own
+acceleration (a running child), its own walk map (one walking across the slot's mouth); given up on its way, it walks
+to the nearest exit away from the car.
 
 Nothing makes the parking impossible: the goal slot is never walked into, every route ends off the aisle (the outer
-lanes and the strips between back-to-back rows, where the car never drives), no pedestrian stands in the aisle for good.
+lanes and the strips between back-to-back rows, where the car never drives) or leaves the lot.
 
-Coefficients (PARAMS) are ours, not a paper's. Pure Python + numpy (Python 3.7, numpy 1.18), no CARLA.
+Pure Python + numpy (Python 3.7, numpy 1.18), no CARLA.
 """
 import heapq
 import math
@@ -44,9 +57,21 @@ import random
 import numpy as np
 
 PARAMS = dict(
-    tau=.5,                 # s, relaxation towards the desired velocity
-    accel=1.0,              # m/s2, most forward acceleration
-    brake=2.0,              # m/s2, most braking
+    # social force coefficients: Moussaid, Helbing, Garnier, Johansson, Combe, Theraulaz 2009, Proc. R. Soc. B 276,
+    # 2755-2762 - relaxation time, the pedestrian interaction law (Eqs. 4-6, the side bias), the wall force (as there,
+    # after Johansson et al. 2007); desired speeds N(1.29, 0.19) m/s in sfm_scene
+    tau=.54,                # s, relaxation towards the desired velocity (Moussaid 2009: 0.54 +- 0.05)
+    m_a=4.5,                # m/s2, interaction strength A (4.5 +- 0.3)
+    m_gamma=.35,            # interaction range B = gamma |D| (0.35 +- 0.01)
+    m_n=2.,                 # angular range of the turning part n (2.0 +- 0.1)
+    m_n2=3.,                # angular range of the slowing part n' (3.0 +- 0.7)
+    m_lambda=2.,            # weight of the relative velocity in the interaction direction (2.0 +- 0.2)
+    m_eps=.005,             # side bias (theta + eps B: > 0 the right-hand side)
+    wall_a=3., wall_b=.1,   # m/s2, m: wall force a exp(-d/b), d from the body's edge (ours: the edge, not the centre)
+    # (ours, not the paper's: the headed update below - acceleration and braking bounds, turn rates, route carrot)
+    accel=2.5,              # m/s2, most forward acceleration (above tau's 1.29/0.54 = 2.4: does not bind)
+    brake=2.0,              # m/s2, braking of the rules (standing still, yielding)
+    brake_force=4.5,        # m/s2, most braking from the forces (the interaction law's A)
     turn_gain=3.0,          # 1/s, heading -> desired heading
     turn_max=2.0,           # rad/s, most turn rate while walking
     turn_max_slow=3.5,      # rad/s, ... below SLOW
@@ -54,10 +79,10 @@ PARAMS = dict(
     turn_lead=.6,           # s, the force bends the heading this far ahead
     radius=.3,              # m, body radius (child .25)
     lam=.3,                 # anisotropy: weight of what lies behind
-    ped_a=2.0, ped_b=.35, ped_range=3.,         # pedestrian repulsion: m/s2, m, m
-    obs_a=1.5, obs_b=.2, obs_range=1.2,         # parked cars, posts
+    ped_a=2.0, ped_b=.35, ped_range=8.,         # (ped_a, ped_b: the earlier law, unused) m within which others count
+    obs_a=1.5, obs_b=.2, obs_range=1.2,         # (obs_a, obs_b unused) m within which parked cars, posts count
     car_a=3.0, car_b=.4, car_range=2.5,         # the ego car
-    force_max=4.,           # m/s2, the social forces' sum
+    force_max=10.,          # m/s2, the social forces' sum (a numerical guard only)
     carrot_min=1.0, carrot_max=2.0,             # m ahead on the route
     yield_horizon=2.,       # s of the car's motion swept
     yield_margin=.6,        # m round the car's swept body
@@ -327,6 +352,15 @@ class Pedestrian:
         self.blocker = None         # what held it back last tick (None, 'car', a Pedestrian)
         self.blocked_since = None
         self.make_way = None        # (until t, direction) while it steps aside for another pedestrian
+        # mill: None, or a dict - until (t it stops and walks out to an exit), rng, sample(rng, ped, car) -> (point,
+        # long) the next place to walk to, pause (lo, hi) s at a place, long_pause (lo, hi) s at a place drawn as long,
+        # errand (places anywhere along the aisle, not near the car); it walks place to place until then
+        self.mill = None
+        # blind: None, or dict(axis rad, cos) - while the car drives along that axis (not
+        # backing, its heading within acos(cos) of it) it walks on as if the car were not there: no going round a
+        # standing car, no stopping short of its body (it walks into a car that only stops); once the car turns into
+        # its slot or backs it is as any other
+        self.blind = None
 
     def velocity(self):
         return (self.speed*math.cos(self.heading), self.speed*math.sin(self.heading))
@@ -506,6 +540,44 @@ class Crowd:
                 return True
         return False
 
+    def mill_step(self, ped, car, t):
+        """A milling pedestrian at the end of its leg: True while it stands there (its pause); False once it walks on
+        (a new leg, routed round the car's body) or, past mill['until'], out to an exit away from the car."""
+        m = ped.mill
+        if m.get('pause_until') is None:
+            lo, hi = m['long_pause'] if m.get('next_long') else m['pause']
+            m['pause_until'] = t+m['rng'].uniform(lo, hi)
+            ped.events.append(dict(t=round(t, 2), event='milling_long' if m.get('next_long') else 'milling'))
+        if t < m['pause_until']:
+            ped.status = 'milling'
+            return True
+        m['pause_until'] = None
+        extra = [] if car is None else [(car['x'], car['y'], car['yaw'], car['length']+1., car['width']+1.)]
+        if t >= m['until']:
+            m['leaving'] = True
+            here = 0. if car is None else math.hypot(ped.p[0]-car['x'], ped.p[1]-car['y'])
+            for e in sorted(self.exits, key=lambda e: math.hypot(e[0]-ped.p[0], e[1]-ped.p[1])):
+                if car is not None and math.hypot(e[0]-car['x'], e[1]-car['y']) < here+1.:
+                    continue
+                route = self.map_of(ped).route(ped.p, e, extra=extra)
+                if route is not None and len(route) >= 2:
+                    ped.route, ped.index, ped.anchor, ped.anchor_t, ped.stuck = route, 0, ped.p, t, 0
+                    ped.events.append(dict(t=round(t, 2), event='walking_out'))
+                    break
+            return False
+        for _ in range(8):
+            target, long = m['sample'](m['rng'], ped, car, [o for o in self.peds if o is not ped and o.mode != 'waiting'])
+            if target is None:
+                continue
+            route = self.map_of(ped).route(ped.p, target, extra=extra)
+            if route is not None and len(route) >= 2:
+                ped.route, ped.index, ped.anchor, ped.anchor_t, ped.stuck = route, 0, ped.p, t, 0
+                m['next_long'] = long
+                return False
+        m['pause_until'] = t+.5         # nowhere to go just now: it stands a moment more
+        ped.status = 'milling'
+        return True
+
     # ------------------------------------------------------------------ one tick
     def step(self, t, dt, car):
         """Advance every walking pedestrian one tick of dt s (ped.p must be set to where it is beforehand). car: dict x,
@@ -524,6 +596,21 @@ class Crowd:
             left = self.left_on_route(ped)
             near_end_held = (left < 2.5 and isinstance(ped.blocker, Pedestrian) and ped.blocker.mode != 'walking'
                              and ped.speed < .1)      # its end taken by one standing there: it stands here
+            if ped.mill is not None and not ped.mill.get('errand') and not ped.mill.get('leaving') and \
+                    t >= ped.start_t and ped.blocker is not None and ped.speed < .2 and t >= ped.mill.get('next_switch', 0.):
+                # milling and held up (a pedestrian or the car's body in front): it does not wait - off somewhere else
+                ped.mill['next_switch'] = t+.6
+                ped.route, ped.index = [ped.p, ped.p], 0
+                left = 0.
+            if ped.mill is not None and not ped.mill.get('leaving') and t >= ped.start_t and \
+                    (left < 1.2 or near_end_held or ped.mill.get('pause_until') is not None):
+                # milling: near the end of its leg it walks straight on to the next place near the car (no slowing
+                # to a stop: it is always on the move)
+                if self.mill_step(ped, car, t):
+                    ped.speed = max(0., ped.speed-k['brake']*dt)
+                    commands[ped.name] = (ped.heading, ped.speed)
+                    continue
+                left = self.left_on_route(ped)
             if (left < k['arrive'] and ped.speed < .4) or near_end_held:
                 ped.mode, ped.status = 'done', 'arrived'
                 ped.speed = max(0., ped.speed-k['brake']*dt)
@@ -537,6 +624,10 @@ class Crowd:
                 ped.stuck += 1
                 ped.anchor_t = t
                 ped.events.append(dict(t=round(t, 2), event='stuck'))
+                if ped.mill is not None and not ped.mill.get('leaving'):
+                    ped.route, ped.index = [ped.p, ped.p], 0        # milling: picks another place next tick
+                    commands[ped.name] = (ped.heading, ped.speed)
+                    continue
                 route = self.map_of(ped).route(ped.p, ped.route[-1]) if ped.stuck < 3 else None
                 if route is None and car is not None and self.exits:
                     # given up on its way: on to the nearest exit that takes it away from the car (never left standing by it)
@@ -596,15 +687,22 @@ class Crowd:
                     ped.pause = None
             if ped.balk is not None and t >= ped.balk[0]:
                 ped.balk = None
-            # the car
-            if car is not None and not holding:
+            # the car (one blind to it, while it drives along the aisle: not there)
+            seen = car
+            if car is not None and ped.blind is not None and car['speed'] > -.05 and \
+                    abs(math.cos(car['yaw']-ped.blind['axis'])) > ped.blind['cos']:
+                seen = None
+            if seen is not None and not holding:
                 if standing:
                     # in its way (or held up at its body: no push off it now): round it; until a way round is found it
                     # waits (a state kept between the route searches, so that after a while it takes another exit)
                     if self.blocked_by_standing(ped, car) or (ped.blocker == 'car' and ped.speed < .1):
                         if t >= ped.next_detour:
                             ped.round_ok = self.reroute(ped, car, t)
-                        if not ped.round_ok:
+                        if not ped.round_ok and ped.mill is not None and not ped.mill.get('errand') and not ped.mill.get('leaving'):
+                            ped.route, ped.index = [ped.p, ped.p], 0    # milling: no way round - off somewhere else
+                            ped.round_ok = True
+                        elif not ped.round_ok:
                             want, status = 0., 'waiting_round_car'
                     else:
                         ped.round_ok = True
@@ -680,8 +778,8 @@ class Crowd:
                 e, want, status = ped.make_way[1], min(want, .7), 'making_way'
             if status != ped.status and status in ('stepping_aside',):
                 ped.events.append(dict(t=round(t, 2), event=status))
-            social = self.social(ped, car)
-            commands[ped.name] = self.integrate(ped, e, want, social, car, dt)
+            social = self.social(ped, seen)
+            commands[ped.name] = self.integrate(ped, e, want, social, seen, dt)
             ped.status = status
         return commands
 
@@ -691,25 +789,42 @@ class Crowd:
         return self.k['lam']+(1.-self.k['lam'])*.5*(1.+cos_phi)
 
     def social(self, ped, car):
+        """Moussaid et al. 2009: from each other pedestrian j, with D = lambda (v_i - v_j) + e_ij (e_ij: the unit vector
+        from i to j), t = D / |D|, n its normal to the left, B = gamma |D|, d the centres' distance and theta the angle
+        from t to e_ij (+ eps B, the side bias), f = -A exp(-d/B) [exp(-(n' B theta)^2) t + K exp(-(n B theta)^2) n],
+        K = sign(theta) (Eqs. 4-6); from parked cars and posts the wall force a exp(-d/b) along their normal."""
         k = self.k
         fx = fy = 0.
+        vix, viy = ped.speed*math.cos(ped.heading), ped.speed*math.sin(ped.heading)
         for other in self.peds:
             if other is ped or other.mode == 'waiting':
                 continue
-            dx, dy = ped.p[0]-other.p[0], ped.p[1]-other.p[1]
-            d = math.hypot(dx, dy)
+            ex, ey = other.p[0]-ped.p[0], other.p[1]-ped.p[1]
+            d = math.hypot(ex, ey)
             if d > k['ped_range'] or d < 1e-6:
                 continue
-            nx, ny = dx/d, dy/d
-            a = k['ped_a']*math.exp((ped.radius+other.radius-d)/k['ped_b'])*self.weight(ped, nx, ny)
-            fx, fy = fx+a*nx, fy+a*ny
+            ex, ey = ex/d, ey/d
+            vjx, vjy = other.speed*math.cos(other.heading), other.speed*math.sin(other.heading)
+            dx, dy = k['m_lambda']*(vix-vjx)+ex, k['m_lambda']*(viy-vjy)+ey
+            dn = math.hypot(dx, dy)
+            if dn < 1e-6:
+                continue
+            tx, ty = dx/dn, dy/dn
+            nx, ny = -ty, tx
+            b = k['m_gamma']*dn
+            theta = math.atan2(tx*ey-ty*ex, tx*ex+ty*ey)+k['m_eps']*b
+            kk = 1. if theta >= 0. else -1.
+            base = -k['m_a']*math.exp(-d/b)
+            fv = base*math.exp(-(k['m_n2']*b*theta)**2)
+            ft = base*kk*math.exp(-(k['m_n']*b*theta)**2)
+            fx, fy = fx+fv*tx+ft*nx, fy+fv*ty+ft*ny
         for box in self.map.boxes:
             if abs(box[0]-ped.p[0]) > 5. or abs(box[1]-ped.p[1]) > 5.:
                 continue
             gap, (nx, ny) = point_gap(ped.p[0], ped.p[1], box)
             if gap > k['obs_range']:
                 continue
-            a = k['obs_a']*math.exp((ped.radius-gap)/k['obs_b'])*self.weight(ped, nx, ny)
+            a = k['wall_a']*math.exp(-max(0., gap-ped.radius)/k['wall_b'])
             fx, fy = fx+a*nx, fy+a*ny
         if car is not None and k['avoid_car'] and abs(car['speed']) < k['car_standing']:
             gap, (nx, ny) = point_gap(ped.p[0], ped.p[1], (car['x'], car['y'], car['yaw'], car['length'], car['width']))
@@ -729,7 +844,7 @@ class Crowd:
         fx = (want*e[0]-vx)/k['tau']+social[0]
         fy = (want*e[1]-vy)/k['tau']+social[1]
         along = fx*hx+fy*hy
-        along = min(ped.accel or k['accel'], max(-k['brake'], along))
+        along = min(ped.accel or k['accel'], max(-k['brake_force'], along))
         speed = min(max(0., ped.speed+along*dt), max(ped.pace*1.25, want))
         # where to face: the velocity bent by the force; slow, the way it wants to go (turning on the spot)
         if ped.speed > k['slow']:
@@ -741,7 +856,8 @@ class Crowd:
             limit = k['turn_max'] if ped.speed > k['slow'] else k['turn_max_slow']
             ped.heading = wrap(ped.heading+max(-limit, min(limit, k['turn_gain']*err))*dt)
             if abs(err) > 1.2:          # a sharp turn: slow down into it, do not swing wide
-                speed = min(speed, max(0., ped.speed-k['brake']*dt))
+                floor = .45 if ped.mill is not None and not ped.mill.get('leaving') else 0.   # milling: turns walking
+                speed = min(speed, max(min(floor, speed), ped.speed-k['brake']*dt))
         # hard check: never faster than it can stop before the car's body or a pedestrian ahead
         limit, ped.blocker = self.hard_limit(ped, car)
         if limit >= speed:
@@ -759,10 +875,14 @@ class Crowd:
         k = self.k
         hx, hy = math.cos(ped.heading), math.sin(ped.heading)
         room, blocker = 9., None
-        if car is not None and (k['avoid_car'] or abs(car['speed']) < k['car_standing']):    # (a moving car: none)
+        # (a moving car: none; a milling pedestrian: the moving car's body where it is now - it does not walk into the
+        # car's side, it does not keep out of where the car is going)
+        guard_only = ped.mill is not None and not (k['avoid_car'] or abs(car['speed']) < k['car_standing']) \
+            if car is not None else False
+        if car is not None and (k['avoid_car'] or abs(car['speed']) < k['car_standing'] or guard_only):
             v = car['speed']
             boxes = [(car['x']+v*s*math.cos(car['yaw']), car['y']+v*s*math.sin(car['yaw']), car['yaw'], car['length'],
-                      car['width']) for s in ((0., .4, .8) if abs(v) > .05 else (0.,))]
+                      car['width']) for s in ((0., .4, .8) if abs(v) > .05 and not guard_only else (0.,))]
             for box in boxes:
                 gap0 = point_gap(ped.p[0], ped.p[1], box)[0]-ped.radius-k['hard_car']
                 if gap0 > 3.:

@@ -47,6 +47,7 @@ from benchmark import carla, np, Tracker, WEATHERS, MOUNTS, CAMERAS, SPOTS, SPOT
 from social_force import SFM_CONFIG, WalkingGrid, acceleration_terms, integrate_velocity, update_detour
 import scenes
 import sfm_scene
+import start_jitter
 import bench_scenes
 import supervisor
 
@@ -91,6 +92,9 @@ CHASE_FRONT = os.environ.get('CHASE_FRONT') == '1'     # the camera in front loo
 # scale error (fraction, sign drawn per episode), yaw-rate bias (deg/s, sign drawn per episode), yaw-rate noise (deg/s
 # per tick), wheel speed noise (fraction per tick). ODOMETRY=0: the integration alone, no sensor error.
 ODOMETRY = os.environ.get('ODOMETRY', '')
+# START_JITTER=lat,along,yaw (with --walkers sfmrand): the car starts from a perturbed pose (start_jitter.py); the
+# parked cars and the pedestrians' plan stay as from the DDP start
+JITTER = start_jitter.parse(os.environ.get('START_JITTER', ''))
 
 
 class Odometry:
@@ -397,6 +401,16 @@ class Collector:
         self.tick()
         parked = [self.box(a) for a in actors]
         goal = goal_pose(slot)
+        jitter = None
+        if JITTER and scene == 'sfmrand' and len(actors) >= .7*self.parked_wanted:
+            hard.parked = [(p['x'], p['y'], math.radians(p['yaw']), p['length'], p['width']) for p in parked]
+            hard.planned = hard.plan_.plan(hard.parked)      # the pedestrians' plan, as spawn would make it
+            waits = [tuple(s['route'][0]) for s in hard.planned[1]]
+            sx, sy, syaw, jitter = start_jitter.draw(n, sfm_scene.SCENE_K, (sx, sy, syaw), hard.parked, waits, JITTER)
+            start = carla.Transform(carla.Location(x=sx, y=sy, z=EGO_Z), carla.Rotation(yaw=syaw))
+            self.ego.set_transform(start)
+            self.ego.apply_control(carla.VehicleControl(brake=1.))
+            self.tick()
         if len(actors) < .7*self.parked_wanted:   # most spawn normally (as in the DDP world); far fewer means
                                                   # ghosts of a killed run hold spots the teacher would not know
             meta = dict(name=name, n=n, slot=slot, start_index=start_index, flip=flip, seed=seed,
@@ -417,6 +431,8 @@ class Collector:
                     port=args.port, renderer=args.renderer, walker_scene=scene, flow=bool(self.flow), case=case)
         if scene in ('ddpobs', 'sfmrand'):
             meta.update(bench_seed=bench_seed, attempt=attempt)
+        if jitter is not None:
+            meta['start_jitter'] = jitter
         timing = dict(setup=time.time()-began)
         if not setup['ok']:
             meta.update(result=dict(outcome='skipped', reason=setup['reason']), timing=timing)

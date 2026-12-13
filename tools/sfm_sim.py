@@ -19,7 +19,7 @@ import sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, '..', 'scripts', 'structure_flow'))
+sys.path.insert(0, os.environ.get('SFM_SCRIPTS') or os.path.join(HERE, '..', 'scripts', 'structure_flow'))
 import ped_sfm          # noqa: E402
 import sfm_scene        # noqa: E402
 
@@ -69,6 +69,60 @@ def ahead_of_car(car, ped, reach=3.):
     return -half-reach < lx < -half+.2
 
 
+YIELD_T = np.arange(0., 3.01, .2)     # s of the car's way ahead the yield rule looks (system_server.yield_rule: 3 s)
+YIELD_GAP, YIELD_CLEAR = .25, .6        # m; s clear before it goes on (supervisor gate_clear_s)
+LIMIT, STUCK = 90., 20.                 # drive.py EPISODE_LIMIT, STUCK_SECONDS (not 1 m on in 20 s)
+
+
+SWERVE_REACH, SWERVE_GAP, SWERVE_MAX, SWERVE_SLOPE = 25., 2.3, 1.9, .9   # m ahead, m from the pedestrian, m, lateral per m on
+
+
+def shifted(c, lat):
+    c = dict(c)
+    c['x'], c['y'] = c['x']-math.sin(c['yaw'])*lat, c['y']+math.cos(c['yaw'])*lat
+    return c
+
+
+def swerve_target(car, peds):
+    """'swerve': the lateral offset off the replayed drive that keeps SWERVE_GAP from the blind
+    pedestrians ahead while the car drives along the aisle (else 0)."""
+    if abs(math.cos(car['yaw']-math.pi/2.)) < .77:
+        return 0.
+    c, s = math.cos(car['yaw']), math.sin(car['yaw'])
+    want = 0.
+    for p in peds:
+        if p.blind is None or p.mode == 'waiting':
+            continue
+        dx, dy = p.p[0]-car['x'], p.p[1]-car['y']
+        lx, ly = c*dx+s*dy, -s*dx+c*dy
+        if -car['length'] < lx < SWERVE_REACH and abs(ly) < SWERVE_GAP+.6:
+            t = ly-math.copysign(SWERVE_GAP, ly if abs(ly) > .05 else 1.)
+            want = t if abs(t) > abs(want) else want
+    return max(-SWERVE_MAX, min(SWERVE_MAX, want))
+
+
+def yield_conflict(track, s, peds, lat=0., lat_to=0., skip_blind=False):
+    """The yield rule (FPS_YIELD) on the replayed drive: the car's next 3 s against each pedestrian going on as it goes."""
+    boxes = []
+    for tau in YIELD_T:
+        c = shifted(car_at(track, s+tau), lat+(lat_to-lat)*min(1., tau/1.5))
+        boxes.append((c['x'], c['y'], c['yaw'], c['length'], c['width']))
+    for p in peds:
+        if p.mode == 'waiting' or (skip_blind and p.blind is not None and abs(math.cos(boxes[0][2]-math.pi/2.)) > .77):
+            continue
+        vx, vy = p.speed*math.cos(p.heading), p.speed*math.sin(p.heading)
+        if min(math.hypot(p.p[0]-b[0], p.p[1]-b[1]) for b in boxes) > 9.:
+            continue
+        for tau, b in zip(YIELD_T, boxes):
+            if ped_sfm.point_gap(p.p[0]+vx*tau, p.p[1]+vy*tau, b)[0]-p.radius < YIELD_GAP:
+                return True
+    return False
+
+
+def xy(c):
+    return c['x'], c['y']
+
+
 def simulate(meta, track, parked, k, car_mode, keep=False):
     n = meta['n']
     sfm_scene.SCENE_K = k
@@ -79,12 +133,18 @@ def simulate(meta, track, parked, k, car_mode, keep=False):
     peds = [sfm_scene.pedestrian(s, scene) for s in specs]
     crowd = ped_sfm.Crowd(walk_map, peds, exits=scene.exits())
     t, s_replay, held, held_max = 0., 0., 0., 0.
-    end = track[-1, 0]+90.
+    end = track[-1, 0]+90. if car_mode in ('replay', 'cautious') else LIMIT+.5
+    rule_on, clear_since, tick = False, None, 0
+    finished, moved_at, moved_from, stuck_at = None, 0., (track[0, 1], track[0, 2]), None
     stats = {p.name: dict(car_gap=9., ped_gap=9., turn=0., brake=0., in_way_stood=0., ped_into_car=0, hit=0, hit_speed=0.) for p in peds}
     frames = []
     last = {p.name: (p.heading, p.speed) for p in peds}
+    lat, lat_to = 0., 0.
     while t < end:
         car = car_at(track, s_replay)
+        if car_mode == 'swerve':
+            lat_to = swerve_target(car, peds)
+            car = shifted(car, lat)
         if s_replay >= track[-1, 0] or held > 0.:      # held (cautious) or the drive over: the car stands
             car['speed'] = car['yaw_rate'] = 0.
         commands = crowd.step(t, DT, car)
@@ -112,19 +172,46 @@ def simulate(meta, track, parked, k, car_mode, keep=False):
             if v < .05 and p.mode == 'walking' and not p.holding and p.pause is None and scene.in_corridor(p.p):
                 st['in_way_stood'] += DT
         # the car
-        if car_mode == 'cautious' and s_replay < track[-1, 0] and any(
-                p.mode != 'waiting' and ahead_of_car(car, p) for p in peds):
+        if car_mode in ('yieldrule', 'swerve') and s_replay < track[-1, 0]:
+            if tick % 3 == 0:
+                if yield_conflict(track, s_replay, peds, lat, lat_to, car_mode == 'swerve'):
+                    rule_on, clear_since = True, None
+                elif rule_on:
+                    clear_since = t if clear_since is None else clear_since
+                    if t-clear_since >= YIELD_CLEAR:
+                        rule_on = False
+            stop = rule_on
+        else:
+            stop = car_mode == 'cautious' and s_replay < track[-1, 0] and any(
+                p.mode != 'waiting' and ahead_of_car(car, p) for p in peds)
+        if stop:
             held += DT
             held_max = max(held_max, held)
         else:
             held = 0.
+            if car_mode == 'swerve':
+                ds = math.hypot(*(np.array(xy(car_at(track, s_replay+DT)))-np.array(xy(car_at(track, s_replay)))))
+                step = SWERVE_SLOPE*ds
+                lat += max(-step, min(step, lat_to-lat))
             s_replay += DT
+        if finished is None and s_replay >= track[-1, 0]:
+            finished = t
+        if math.hypot(car['x']-moved_from[0], car['y']-moved_from[1]) > 1.:
+            moved_at, moved_from = t, (car['x'], car['y'])
+        elif finished is None and stuck_at is None and t-moved_at > STUCK:
+            stuck_at = t
+        tick += 1
+        if car_mode in ('yieldrule', 'swerve') and (stuck_at is not None or finished is not None):
+            break
         if keep and int(round(t/DT)) % 3 == 0:
             frames.append(dict(t=t, car=dict(car), peds=[(p.p, p.heading, p.mode, p.status, p.speed) for p in peds]))
         t += DT
         if s_replay >= track[-1, 0] and t > track[-1, 0]+4. and all(p.mode != 'walking' or p.holding for p in peds):
             break       # (one still holding for its trigger once the car has parked never sets off)
+    drive = float(track[-1, 0]-track[0, 0])
+    outcome = 'stuck' if stuck_at is not None else ('timeout' if finished is None or finished > LIMIT else 'parked')
     out = dict(n=n, slot=slot, peds=len(peds), held_max=round(held_max, 1), deadlock=held_max > 12., t=round(t, 1),
+               drive=round(drive, 1), finished=None if finished is None else round(finished, 1), outcome=outcome,
                specs=[dict(name=s['name'], role=s['role'], runner=s['runner'], start=s['start_kind'], end=s['end_kind'], via=bool(s['via']), crosses=s['crosses'],
                            pace=s['pace'], attentive=s['attentive'], start_t=s['start_t'], length=s['length']) for s in specs],
                result=[dict(name=p.name, status=p.status, mode=p.mode, events=[e['event'] for e in p.events], set_off=not p.holding,
@@ -225,7 +312,7 @@ def main():
     ap.add_argument('run')
     ap.add_argument('--cells', default='0-95')
     ap.add_argument('--k', type=int, default=0)
-    ap.add_argument('--car', default='replay', choices=('replay', 'cautious'))
+    ap.add_argument('--car', default='replay', choices=('replay', 'cautious', 'yieldrule', 'swerve'))
     ap.add_argument('--gif')
     ap.add_argument('--gif-cells', default='')
     ap.add_argument('--json')
@@ -240,7 +327,8 @@ def main():
         meta, track, parked = got
         out, frames, walk_map, specs, parked = simulate(meta, track, parked, args.k, args.car, keep=n in gif_cells)
         rows.append(out)
-        line = 'n{:3d} s{} peds {} held {:4.1f}{}'.format(n, meta['slot'], out['peds'], out['held_max'], ' DEADLOCK' if out['deadlock'] else '')
+        line = 'n{:3d} s{} peds {} held {:4.1f}{} {} {}/{}'.format(n, meta['slot'], out['peds'], out['held_max'], ' DEADLOCK' if out['deadlock'] else '',
+                                                         out['outcome'], out['finished'], out['drive'])
         for s, r in zip(out['specs'], out['result']):
             line += ' | {}{} {}>{}{} {} car {:.2f}{}{} ped {:.2f} turn {:.1f} brake {:.1f} stood {:.1f} {}'.format(
                 s['role'], '(run)' if s['runner'] else '', s['start'], s['end'], '+via' if s['via'] else '', r['status'], r['car_gap'],
@@ -262,6 +350,12 @@ def main():
               sum(p['car_gap'] < 0 for p in peds), sum(p['ped_into_car'] > 0 for p in peds), sum(p['ped_gap'] < 0 for p in peds),
               max([p['turn'] for p in peds]+[0.]), max([p['brake'] for p in peds]+[0.]),
               sum(s['crosses'] for row in rows for s in row['specs']), len(peds)))
+    oc = {o: sum(r['outcome'] == o for r in rows) for o in ('parked', 'stuck', 'timeout')}
+    extra = [r['finished']-r['drive'] for r in rows if r['outcome'] == 'parked']
+    print('  outcome (car {}): parked {} stuck {} timeout {} | of the parked: wait added median {:.1f} s, mean {:.1f} s, '
+          'longest hold median {:.1f} s'.format(args.car, oc['parked'], oc['stuck'], oc['timeout'],
+          float(np.median(extra)) if extra else 0., float(np.mean(extra)) if extra else 0.,
+          float(np.median([r['held_max'] for r in rows])) if rows else 0.))
     roles = sorted({s['role'] for row in rows for s in row['specs']})
     for role in roles:
         part = [(s, r) for row in rows for s, r in zip(row['specs'], row['result']) if s['role'] == role]

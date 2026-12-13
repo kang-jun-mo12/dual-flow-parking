@@ -8,8 +8,9 @@
 #   ORACLE=1      the privileged teacher (training/teacher.py, reads the simulator's objects) drives every take-over
 #                 instead of the avoidance Flow: the check that every episode can be parked (tools/bench_verify.py)
 #   WALKERS=sfmrand  the random-route pedestrian benchmark instead (scripts/structure_flow/sfm_scene.py, ped_sfm.py):
-#                 the DDP evaluation's 96 episodes (default list 0..95) with 2-4 social-force pedestrians, no props;
-#                 SFM_SCENE_SEED=K picks the scene set K (repetition K: SFM_SCENE_SEED=K SYSTEM_ARGS="--seed K")
+#                 the DDP evaluation's 96 episodes (default list 0..95) with 4-8 social-force pedestrians, no props;
+#                 SFM_SCENE_SEED=K picks the scene set K (repetition K: SFM_SCENE_SEED=K SYSTEM_ARGS="--seed K");
+#                 START_JITTER=1.5,5,30 moves the car's start (+-1.5 m across, +-5 m along, +-30 deg; start_jitter.py)
 #   IMAGES=1      also save the 6 camera images at 10 Hz (camera_*/NNNN.png; TOP_VIEW=1 adds a camera from above, CHASE_VIEW=1 one behind and above the car, CHASE_FRONT=1 keeps it in front looking back)
 # Ablations (README, the component comparison):
 #   NOFLOW=1                   no avoidance policy: the parking trajectory generator alone (no system server)

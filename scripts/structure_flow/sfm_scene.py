@@ -1,26 +1,36 @@
 """Random-route pedestrian scenes on the DDP benchmark's frame (drive.py --walkers sfmrand).
 
 The DDP evaluator's slot, start and parked cars (16 goal slots x 6 starts, the parked cars of seed 66 + slot number, as
-the obstacle benchmark); no props. 2-4 pedestrians (COUNTS), in the scene from the start and standing where they wait
-until they set off. Route, pace, size, attention and role are drawn from the scene seed; they walk by the social force
-model of ped_sfm.py with avoid_car 0: a car that does not stop for them hits them, a standing car is walked round.
+the obstacle benchmark); no props. The pedestrians are in the scene from the start, standing where they wait until
+they set off; who they are, where they go, their pace and when they set off are drawn from the scene seed. They walk by
+the social force model of ped_sfm.py (the interaction law of Moussaid et al. 2009) with avoid_car 0: a car that neither
+stops for them nor goes round them hits them.
 
-Roles (ROLES): crosser (crosses the car's way), pair (two side by side, 0.7 m apart, crossing together), loiter (stands
-in the aisle a few seconds about when the car gets there), dart (hidden between parked cars or deep in an empty slot,
-it steps out across the aisle as the car comes within 5-8 m), behind (waits by the next slot and crosses the slot's
-mouth behind the car as it reverses in). Some crossers and darts run (RUNNER: children, 2.5-3 m/s); some crossers and
-pairs hesitate (HESITANT: a pause before the car's way, half of them a step back).
+A scene (Plan.plan) is drawn in four groups, 4-8 pedestrians in all (one for whom no place is found is left out):
+  - 1-2 walking along the aisle near the car's way, blind to the car while it drives along the aisle (DETOURS; ped_sfm
+    Pedestrian.blind): one coming towards it (oncoming, at most one in a scene; it sets off so that it meets the car
+    DETOUR_MEET m or more past the car's start) or one walking ahead of it the same way, slowly (ahead). They keep to
+    one side of the aisle centre (DETOUR_OFF m, all on the same side in a scene) so that the other side stays free for
+    the car, come onto that line from the aisle's end or from beside the parked cars and leave it along the end lane or
+    between the parked cars. A car that only stops is walked into; a car that goes round them parks.
+  - 1-2 on their own errands (MILLS, role 'mill'): standing in view beside the aisle, each sets off at MILL_START s to
+    a place MILL_STEP m away anywhere along the aisle (MILL_OFF of them beside the parked cars' fronts) on a leg that
+    passes through the car's working area, and then walks out to an exit away from the car; it never comes back.
+  - 1-2 of the roles of OTHER_ROLES: crosser (crosses the car's way about when the car gets there), dart (hidden between
+    parked cars or deep in an empty slot, it steps out across the aisle as the car comes within 5-8 m), behind (waits
+    by the next slot and crosses the slot's mouth behind the car as it reverses in). Some crossers and darts run
+    (RUNNER: children, 2.5-3 m/s). They wait beside the car's way MEET_BEFORE m from where they cross and set off from
+    where the car actually is (ped_sfm trigger 'meet') - never on a clock.
+  - 1-2 more on their own errands (EXTRA_MILLS), drawn last.
+No one stands still in the aisle and no two walk side by side (the roles loiter and pair are not drawn; HESITANT 0).
 
-Every pedestrian bears on the parking: it waits beside the car's way (off the aisle: between parked cars, in an empty
-slot, by a car's front) MEET_BEFORE m from where it crosses, walks at most MEET_AFTER m past to END_DEPTH m off the
-aisle centre, and sets off from where the car actually is (ped_sfm trigger 'meet': it gets to the crossing as the car
-does, MEET_OFF s; a loiterer LOITER_LEAD s before the car) - never on a clock. One whose car never comes (or never
-reverses by the slot) stays where it waits.
+Nothing makes the parking impossible: the goal slot is closed to the pedestrians, every route ends off the aisle or
+leaves the lot, and the walkers along the aisle leave its other side free. Checked without CARLA by tools/sfm_sim.py,
+which replays recorded drives as a car that stops for anyone in its way (yieldrule), one that swerves round the blind
+walkers (swerve) and one that ignores everyone (replay).
 
-Nothing makes the parking impossible: the goal slot is closed to the pedestrians and every route ends off the aisle.
-Checked without CARLA by tools/sfm_sim.py: a car that stops for them never deadlocks, a car that ignores them hits them.
-
-Seeds: scene seed = SFM_SEED + n + 1,000,000 x K (env SFM_SCENE_SEED=K, default 0).
+Seeds: scene seed = SFM_SEED + n + 1,000,000 x K (env SFM_SCENE_SEED=K, default 0). Start pose perturbation
+(start_jitter.py) moves only the car: spawn uses the plan made from the DDP start when drive.py has set .planned.
 """
 import math
 import os
@@ -44,15 +54,16 @@ CAR_PACE = 1.5          # m/s, the car's pace the timing assumes
 CORRIDOR_HALF = 2.0     # m either side of the aisle centre line
 GROUPS = (('adult', .7, (1.05, 1.65), .3), ('child', .15, (1.0, 1.4), .25), ('elderly', .15, (.8, 1.1), .3))
 ATTENTIVE = .5
+DESIRED_SPEED = (1.29, .19)     # m/s, mean and sd (Moussaid et al. 2009); GROUPS' speed ranges unused
 COUNTS = ((2, .4), (3, .4), (4, .2))
-# what each pedestrian does: crosses the car's way about when the car gets there; steps
+# the roles of the earlier random-route set: crosses the car's way about when the car gets there; steps
 # out from between parked cars as the car comes; walks behind the car as it reverses into its slot; stands in the aisle
-# a while; two walk side by side
+# a while; two walk side by side (loiter and pair are not drawn: OTHER_ROLES)
 ROLES = (('crosser', .3), ('dart', .25), ('behind', .15), ('loiter', .15), ('pair', .15))
 RUNNER = .12                # of crossers and darts: running
 RUNNER_PACE = (2.5, 3.0)    # m/s
 RUNNER_ACCEL = 2.5          # m/s2
-HESITANT = .25              # of crossers and pairs: a pause of 1-2 s before the car's way, half of them a step back
+HESITANT = 0.               # (no one stops on the way) of crossers and pairs: a pause of 1-2 s before the car's way, half of them a step back
 TIMING = 1.5                # s, +- on when a crosser reaches the car's way against a car at CAR_PACE
 VIA = .8                    # of crossers: a point on the way in the aisle near the car's way
 DART_DIST = (5., 8.)        # m from the car's front to where it steps out, when it sets off
@@ -71,6 +82,61 @@ WAY_HALF = 1.2              # m either side of the aisle centre: where the car's
 OFF_AISLE = 2.4             # m from the aisle centre: off the car's way (beside the parked cars' fronts): where it waits
 END_DEPTH = 6.5             # m from the aisle centre where it stops (past the parked cars: the strip, deep in an empty slot): never
                             # left standing where the car swings in
+# Pedestrians on their own errands (role 'mill'; MILL_ERRAND): standing in view beside the aisle, one sets off at
+# MILL_START s to a place MILL_STEP m away anywhere along the aisle - the leg passing through the car's working area,
+# the aisle (MILL_BAND m either side of its centre) from MILL_BEHIND m behind the car's start to MILL_PAST m past
+# the slot, never the slot or its mouth - and then (MILL_S 0) walks out to an exit away from the car. It does not
+# yield to a moving car (nor walk into its side); it walks round a standing one. The other MILL_* settings (milling
+# round the car, standing) are off.
+MILLS = ((1, .6), (2, .4))
+OTHERS = ((1, .6), (2, .4))
+OTHER_ROLES = tuple(r for r in ROLES if r[0] not in ('loiter', 'pair'))   # no one stands in the aisle,
+# no pairs: everyone walks on their own
+MILL_BAND = 2.3             # m either side of the aisle centre
+MILL_PAST = 12.             # m past the slot along the car's way
+MILL_STEP = (12., 30.)      # m from where it is to the next place
+MILL_ERRAND = True          # places anywhere along the aisle (not near the car, not ahead of it), each
+                            # leg passing through the car's working area
+MILL_OFF = .3                # of the legs: to a place beside the parked cars' fronts (to one's car), not the aisle
+MILL_NEAR = 10.             # m at most from the car's centre to the next place
+MILL_CLEAR = 1.2            # m at least from the car's body to the next place
+MILL_PAUSE = (0., 0.)       # s stood at a place (none: it keeps walking)
+MILL_LONG = 0.              # of the places: a long stand (none: it never stands)
+MILL_LONG_PAUSE = (8., 25.)
+MILL_STAND_OFF = .8         # m off the aisle centre at least, for a long stand (the other side: 3.2 m free or more)
+MILL_AHEAD = 0.             # of the places: ahead of the car along its motion (its heading when it stands), 1-9 m past its
+                            # front (or rear, backing), within 2.5 m of its line
+MILL_BEHIND = 8.            # m behind the car's start the working area begins
+MILL_PASSAGE = 3.2          # m: a long stand leaves the aisle this wide free beside it and the other pedestrians near
+                            # (where they are and where a milling one is going; the aisle taken as 2.7 m either side)
+AISLE_FREE_HALF = 2.7
+MILL_START = (.5, 3.)       # s: it sets off then (it stands in view at its start until)
+MILL_S = (0., 0.)           # s milling after setting off: none - one leg, then out to an exit away from the car
+                            # (ped_sfm mill_step 'leaving'); it never comes back
+EXTRA_MILLS = ((1, .5), (2, .5))   # walkers on one errand added after all the others (drawn last from the
+                            # scene's rng)
+# Pedestrians the car can only miss by going round them (DETOUR_SET): every scene has 1-2 walking along the aisle
+# near the car's way (DETOURS), blind to the car while it drives along the aisle (ped_sfm Pedestrian.blind): one
+# coming towards it (oncoming, at most one in a scene: sets off to meet the car DETOUR_MEET m or more from its
+# start; past it on to the lot's end lane or between the parked cars and out) or one walking ahead of it the same
+# way, slowly (ahead). They keep to one side of the aisle centre (DETOUR_OFF m), all on the same side in a scene,
+# so that the other side is free for the car (>= 3.2 m). A car that only stops is walked into; a car that goes
+# round them parks.
+DETOUR_SET = True
+DETOURS = ((1, .6), (2, .4))
+DETOUR_KINDS = (('oncoming', .7), ('ahead', .3))
+DETOUR_OFF = (.3, 1.1)      # m from the aisle centre (the car's way: WAY_HALF 1.2 either side)
+DETOUR_MEET = 5.            # m past the car's start at least where an oncoming one meets the car
+DETOUR_RUN = (8., 16.)      # m an oncoming one walks before the meeting
+DETOUR_OFFSET_T = (-.3, .8) # s: the car gets to the meeting this much after it
+AHEAD_START = (7., 13.)     # m ahead of the car's start (centre) where one walking ahead starts
+AHEAD_PACE = (.6, .95)      # m/s
+AHEAD_SET_OFF = (.3, 1.5)   # s
+BLIND_COS = math.cos(math.radians(40.))
+if DETOUR_SET:      # beside them: 1-2 on their own errands, 1-2 other roles, then 1-2 more on errands
+    DETOURS = ((1, .65), (2, .35))
+    MILLS = ((1, .6), (2, .4))
+    OTHERS = ((1, .7), (2, .3))
 
 
 def scene_seed(n):
@@ -78,7 +144,7 @@ def scene_seed(n):
 
 
 def weighted(rng, items):
-    r, acc = rng.random(), 0.
+    r, acc = rng.random()*sum(w for _, w in items), 0.
     for item, w in items:
         acc += w
         if r <= acc:
@@ -148,7 +214,9 @@ class Plan:
 
     def person(self, rng, runner_ok):
         group = weighted(rng, [((g, lo_hi, r), w) for g, w, lo_hi, r in GROUPS])
-        out = dict(group=group[0], pace=rng.uniform(*group[1]), radius=group[2], attentive=rng.random() < ATTENTIVE,
+        # desired speed: Moussaid et al. 2009, N(1.29, 0.19) m/s, kept within 0.7-1.9 (group: size only)
+        pace = min(1.9, max(.7, rng.gauss(*DESIRED_SPEED)))
+        out = dict(group=group[0], pace=pace, radius=group[2], attentive=rng.random() < ATTENTIVE,
                    accel=None, runner=False)
         if runner_ok and rng.random() < RUNNER:
             child = rng.random() < .6
@@ -483,6 +551,188 @@ class Plan:
         return [self.spec(way, who, 'pair', NEVER, trigger=trigger, pauses=pauses),
                 self.spec(way2, other, 'pair', NEVER, trigger=trigger, pauses=pauses2)]
 
+    # ------------------------------------------------------------------ milling (the persistent set)
+    def mill_span(self):
+        """The car's working area along the aisle, as u (m along the car's heading from its start): lo, hi."""
+        return -MILL_BEHIND, (self.slot_xy[1]-self.ego_start[1])*self.sign+MILL_PAST
+
+    def mill_sampler(self, walk_map):
+        lo_u, hi_u = self.mill_span()
+        ego = self.ego_start
+
+        def passage(p, others):
+            """The widest free stretch across the aisle at p with a pedestrian there and the others within 3 m along."""
+            taken = [(p[0]-.35, p[0]+.35)]
+            for o in others:
+                for q in [o.p]+([tuple(o.route[-1])] if o.mill is not None else []):
+                    if abs(q[1]-p[1]) < 3.:
+                        taken.append((q[0]-.35, q[0]+.35))
+            edge, best = AISLE_X-AISLE_FREE_HALF, 0.
+            for a, b in sorted(taken):
+                best, edge = max(best, a-edge), max(edge, b)
+            return max(best, AISLE_X+AISLE_FREE_HALF-edge)
+
+        def sample(rng, ped, car, others=()):
+            if car is None:         # (planning: the car at its start)
+                car = dict(x=ego[0], y=ego[1], yaw=math.radians(ego[2]), length=4.79, width=2.16)
+            box = (car['x'], car['y'], car['yaw'], car['length'], car['width'])
+            long = rng.random() < MILL_LONG
+            ahead = rng.random() < MILL_AHEAD
+            d = -1. if car.get('speed', 0.) < -.05 else 1.
+            c, s = math.cos(car['yaw']), math.sin(car['yaw'])
+            for i in range(80):
+                if i == 50:
+                    ahead = False       # (no place ahead: anywhere near)
+                if MILL_ERRAND:
+                    y = rng.uniform(END_Y[0]+1.5, END_Y[1]-1.5)
+                    # its own errand, but this aisle: the leg (from where it is to there) runs through the working area
+                    ua, ub = sorted(((ped.p[1]-ego[1])*self.sign, (y-ego[1])*self.sign))
+                    if ub < lo_u+2. or ua > hi_u-2.:
+                        continue
+                    off = (rng.uniform(2.4, 3.3)*rng.choice((-1., 1.)) if rng.random() < MILL_OFF
+                           else rng.uniform(-MILL_BAND, MILL_BAND))
+                else:
+                    y = ego[1]+rng.uniform(lo_u, hi_u)*self.sign
+                    if not END_Y[0]+1.5 <= y <= END_Y[1]-1.5:
+                        continue
+                    off = rng.uniform(MILL_STAND_OFF, MILL_BAND)*rng.choice((-1., 1.)) if long else rng.uniform(-MILL_BAND, MILL_BAND)
+                p = (AISLE_X+off, y)
+                if not MILL_STEP[0] <= math.hypot(p[0]-ped.p[0], p[1]-ped.p[1]) <= MILL_STEP[1]:
+                    continue
+                if (not MILL_ERRAND and math.hypot(p[0]-car['x'], p[1]-car['y']) > MILL_NEAR) or \
+                        ped_sfm.point_gap(p[0], p[1], box)[0] < MILL_CLEAR:
+                    continue
+                if self.in_slot_mouth(p) or not self.clear_at(walk_map, p, .35):
+                    continue
+                if long and passage(p, others) < MILL_PASSAGE:
+                    continue
+                if ahead:
+                    along = d*((p[0]-car['x'])*c+(p[1]-car['y'])*s)-car['length']/2.
+                    if not 1. <= along <= 9. or abs(-(p[0]-car['x'])*s+(p[1]-car['y'])*c) > 2.5:
+                        continue
+                return p, long
+            return None, False
+        return sample
+
+    def detour_line(self, walk_map, legs, a, b):
+        """A route through legs whose stretch from a to b (along the aisle) keeps to that line; None if it strays."""
+        route = self.route_through(walk_map, legs)
+        if route is None or len(route) < 4:
+            return None
+        dx, dy = b[0]-a[0], b[1]-a[1]
+        L = math.hypot(dx, dy)
+        for x, y in route:
+            s = ((x-a[0])*dx+(y-a[1])*dy)/L
+            if 1. < s < L-1. and abs(-(x-a[0])*dy+(y-a[1])*dx)/L > .45:
+                return None             # (round something: not the line along the aisle)
+        straight = sum(math.hypot(q[0]-p[0], q[1]-p[1]) for p, q in zip(legs, legs[1:]))
+        if ped_sfm.route_length(route) > 1.6*straight+4.:
+            return None                 # (a long way round to its way out)
+        return route
+
+    def make_detour(self, rng, walk_map, parked, used, ends, side, kind):
+        """kind oncoming / ahead: on some stretch of its way it walks along the aisle side*DETOUR_OFF m off its centre
+        (the line drifting a little), blind to the car; it comes onto that line from the aisle's end or from beside the
+        parked cars (either side) and leaves it along the end lane or between the parked cars."""
+        ego = self.ego_start
+        u_slot = (self.slot_xy[1]-ego[1])*self.sign
+        u_near = (END_Y[0] if self.sign > 0 else END_Y[1])-ego[1]
+        u_far = (END_Y[1] if self.sign > 0 else END_Y[0])-ego[1]
+        u_near, u_far = u_near*self.sign, u_far*self.sign
+        at = lambda u: ego[1]+u*self.sign       # noqa: E731
+        for i in range(80):
+            xa, xb = (AISLE_X+side*rng.uniform(*DETOUR_OFF) for _ in range(2))
+            who = self.person(rng, False)
+            if kind == 'oncoming':
+                u_meet = rng.uniform(DETOUR_MEET, max(DETOUR_MEET+1., u_slot-2.))
+                u0 = min(u_meet+rng.uniform(*DETOUR_RUN), u_far-1.2)
+                if u0-u_meet < 5.:
+                    continue
+                walk = -1.                       # its u goes down (towards the car's start)
+                gap_out = rng.random() < .5 and u_meet-5. > u_near+3.
+                u1 = rng.uniform(u_near+3., u_meet-5.) if gap_out else u_near+1.
+                start_t, trig_u = NEVER, u_meet
+            else:
+                u0 = rng.uniform(*AHEAD_START)
+                walk = 1.
+                gap_out = rng.random() < .5 and u_slot+4. < u_far-3.
+                u1 = rng.uniform(u_slot+4., min(u_slot+12., u_far-3.)) if gap_out else min(u_slot+rng.uniform(6., 12.), u_far-1.2)
+                if u1-u0 < 8.:
+                    continue
+                who.update(pace=rng.uniform(*AHEAD_PACE), group='elderly' if rng.random() < .5 else 'adult')
+                start_t, trig_u = rng.uniform(*AHEAD_SET_OFF), None
+            a, b = (xa, at(u0)), (xb, at(u1))
+            if rng.random() < .5:       # out from beside the parked cars (its car, a gap), onto its line
+                pre_u = u0-walk*rng.uniform(1.5, 4.)
+                if not u_near+1. < pre_u < u_far-1.:
+                    continue
+                start = (AISLE_X+rng.choice((-1., 1.))*rng.uniform(2.4, 3.1), at(pre_u))
+                legs, start_kind = [start, a], 'beside_way'
+            else:
+                start, legs, start_kind = a, [a], 'aisle'
+            if gap_out:                 # off between the parked cars (to the strip or the outer lane)
+                out = (AISLE_X+rng.choice((-1., 1.))*rng.uniform(6.5, 9.), at(u1+walk*rng.uniform(0., 2.)))
+                end_kind = 'between_cars'
+            else:                       # along the end lane, off to the side
+                out = (AISLE_X+rng.choice((-1., 1.))*rng.uniform(6.5, 9.), b[1])
+                end_kind = 'lane'
+            legs += [b, out]
+            if any(math.hypot(start[0]-u[0], start[1]-u[1]) < 2. for u in used):
+                continue
+            if not self.clear_at(walk_map, start, .3) or self.in_slot_mouth(start) or \
+                    math.hypot(start[0]-ego[0], start[1]-ego[1]) < 5.:
+                continue
+            route = self.detour_line(walk_map, legs, a, b)
+            if route is None:
+                continue
+            way = dict(route=route, start_kind=start_kind, end_kind=end_kind, via=None,
+                       hits=[k for k, p in enumerate(route) if self.in_corridor(p)])
+            trigger = None
+            if trig_u is not None:
+                f = (u0-trig_u)/(u0-u1)
+                p = (a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f)
+                way['meet'] = min(range(len(route)), key=lambda k: math.hypot(route[k][0]-p[0], route[k][1]-p[1]))
+                trigger = self.meet_trigger(way, who, [], rng.uniform(*DETOUR_OFFSET_T))
+            spec = self.spec(way, who, kind, start_t, trigger=trigger)
+            spec['blind'] = True
+            return [spec]
+        return None
+
+    def make_mill(self, rng, walk_map, parked, used, ends):
+        """Stands in view beside the aisle (2-3.5 m off its centre, within the working area), sets off at MILL_START and
+        mills (ped_sfm Pedestrian.mill) - its spec's route is its first leg."""
+        ego = self.ego_start
+        lo_u, hi_u = self.mill_span()
+        sample = self.mill_sampler(walk_map)
+        for i in range(120):
+            side = rng.choice((-1., 1.))
+            y = ego[1]+rng.uniform(lo_u, hi_u)*self.sign
+            start = (AISLE_X+side*rng.uniform(2., 3.5) if i < 80 else AISLE_X+side*rng.uniform(1.6, 2.3), y)
+            if not END_Y[0]+1.5 <= y <= END_Y[1]-1.5 or math.hypot(start[0]-ego[0], start[1]-ego[1]) < 5.:
+                continue
+            if self.in_slot_mouth(start) or not self.clear_at(walk_map, start, .3):
+                continue
+            if any(math.hypot(start[0]-u[0], start[1]-u[1]) < 2. for u in used):
+                continue
+
+            class _At:
+                p = start
+            target, long = sample(rng, _At, None)
+            if target is None:
+                continue
+            route = walk_map.route(start, target)
+            if route is None or len(route) < 3:
+                continue
+            who = self.person(rng, False)
+            start_t = rng.uniform(*MILL_START)
+            way = dict(route=route, start_kind='beside_way', end_kind='milling', via=None,
+                       hits=[k for k, p in enumerate(route) if self.in_corridor(p)])
+            spec = self.spec(way, who, 'mill', start_t)
+            spec.update(mill_until=round(start_t+rng.uniform(*MILL_S), 2), mill_seed=rng.randrange(1 << 30),
+                        mill_long=long)
+            return [spec]
+        return None
+
     def plan(self, parked, walk_map=None):
         """parked: boxes (x, y, yaw rad, length, width). Returns (walk_map, [spec dict])."""
         rng = random.Random(self.seed)
@@ -490,12 +740,38 @@ class Plan:
             boxes = [tuple(b) for b in parked]+[(x, y, 0., .4, .4) for x, y in POLES]
             walk_map = ped_sfm.WalkMap(boxes, closed=[self.closed_box()])
         self.open_map = None
-        count = weighted(rng, COUNTS)
+        self.walk_map = walk_map
         specs, used, ends, have = [], [], [], set()
+        if DETOUR_SET:
+            side, want = rng.choice((-1., 1.)), weighted(rng, DETOURS)
+            for _ in range(6):
+                if len(specs) >= want:
+                    break
+                kind = weighted(rng, DETOUR_KINDS)
+                if kind == 'oncoming' and any(x['role'] == 'oncoming' for x in specs):
+                    kind = 'ahead'      # one coming towards the car at most
+                made = self.make_detour(rng, walk_map, parked, used, ends, side, kind)
+                if made:
+                    for spec in made:
+                        spec['name'] = 'ped_{}'.format(len(specs))
+                        used.append(spec['route'][0])
+                        specs.append(spec)
+        base = len(specs)
+        mills = base+weighted(rng, MILLS)
+        for _ in range(8):
+            if len(specs) >= mills:
+                break
+            made = self.make_mill(rng, walk_map, parked, used, ends)
+            if made:
+                for spec in made:
+                    spec['name'] = 'ped_{}'.format(len(specs))
+                    used.append(spec['route'][0])
+                    specs.append(spec)
+        count = len(specs)+weighted(rng, OTHERS)
         for _ in range(12):
             if len(specs) >= count:
                 break
-            role = weighted(rng, ROLES)
+            role = weighted(rng, OTHER_ROLES)
             if role == 'pair' and count-len(specs) < 2:
                 role = 'crosser'
             if role in ('behind', 'loiter') and role in have:
@@ -509,15 +785,31 @@ class Plan:
                 ends.append(spec['route'][-1])
                 specs.append(spec)
             have.add(role)
+        extra = len(specs)+weighted(rng, EXTRA_MILLS)
+        for _ in range(8):
+            if len(specs) >= extra:
+                break
+            made = self.make_mill(rng, walk_map, parked, used, ends)
+            if made:
+                for spec in made:
+                    spec['name'] = 'ped_{}'.format(len(specs))
+                    used.append(spec['route'][0])
+                    specs.append(spec)
         return walk_map, specs
 
 
 def pedestrian(spec, plan, route=None, heading=None):
     """The ped_sfm.Pedestrian of a spec (route: its route if it was set down further along)."""
-    return ped_sfm.Pedestrian(spec['name'], route or spec['route'], spec['pace'], spec['radius'], spec['attentive'],
-                              spec['start_t'], heading, trigger=spec.get('trigger'), pauses=spec.get('pauses') or (),
-                              accel=spec.get('accel'), walk_map=plan.open_map if spec.get('map') == 'open' else None,
-                              role=spec.get('role', 'crosser'))
+    ped = ped_sfm.Pedestrian(spec['name'], route or spec['route'], spec['pace'], spec['radius'], spec['attentive'],
+                             spec['start_t'], heading, trigger=spec.get('trigger'), pauses=spec.get('pauses') or (),
+                             accel=spec.get('accel'), walk_map=plan.open_map if spec.get('map') == 'open' else None,
+                             role=spec.get('role', 'crosser'))
+    if spec.get('blind'):
+        ped.blind = dict(axis=math.pi/2., cos=BLIND_COS)
+    if spec.get('role') == 'mill':
+        ped.mill = dict(until=spec['mill_until'], rng=random.Random(spec['mill_seed']), sample=plan.mill_sampler(plan.walk_map),
+                        pause=MILL_PAUSE, long_pause=MILL_LONG_PAUSE, next_long=spec.get('mill_long', False), errand=MILL_ERRAND)
+    return ped
 
 
 class _Frame:
@@ -547,7 +839,7 @@ class SfmScene:
         return []
 
     def spawn(self, spawn_fn, blueprints, rng):
-        walk_map, self.specs = self.plan_.plan(self.parked)
+        walk_map, self.specs = getattr(self, 'planned', None) or self.plan_.plan(self.parked)
         peds = []
         for k, spec in enumerate(self.specs):
             full = spec['route']
