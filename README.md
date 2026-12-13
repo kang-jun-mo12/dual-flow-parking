@@ -76,17 +76,17 @@ In these runs the system reads the ego pose from the simulator. Given the goal s
 - Pedestrians do not yield to or step aside from a moving car, so a car that neither stops nor avoids hits them.
 - Each repetition uses a different scene set (288 different scenes); all configurations see the same scenes.
 
-The measurement is still running; only finished runs are listed. The start-pose perturbation (+-1.5 m across, +-5 m along, +-30 deg) comes next.
+All five configurations are measured from the DDP start pose. The start-pose perturbation (+-1.5 m across, +-5 m along, +-30 deg) is still running; so far the full system parks 88/96 in repetition 0 (84/96 from the unperturbed start, p = 0.48).
 
 | Configuration | Total | Within 30 s | Pedestrian collisions (car standing) | Stuck |
 |---|---|---|---|---|
 | **DFP full system** | **258/288 (89.6%)** | 10 | 22 (4) | 0 |
 | Avoidance motion generator, regression head | 253/288 (87.8%) | 20 | 22 (7) | 7 |
-| Avoidance motion generator, CVAE head | 164/192 (85.4%, repetitions 0-1) | 5 | 6 (1) | 19 |
+| Avoidance motion generator, CVAE head | 244/288 (84.7%) | 8 | 11 (2) | 28 |
 | Avoidance motion generator, Diffusion head | 236/288 (81.9%) | 13 | 24 (5) | 23 |
 | DDP public checkpoint + yield rule | 72/288 (25.0%) | 41 | 209 (202) | 7 |
 
-By the same rule as above the regression head is not distinguishable from the full system (p = 0.55), and the Diffusion head (p = 0.010) and DDP + yield rule park less. DDP + yield rule parked 86.5% in the first version (pedestrians that pass and leave); here most of its failures are pedestrians walking into the stopped car. The pedestrian model's equations, the scene composition, how the benchmark was designed and the runs still to come are in [random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) (Korean).
+By the same rule as above the regression (p = 0.55) and CVAE (p = 0.092) heads are not distinguishable from the full system, and the Diffusion head (p = 0.010) and DDP + yield rule park less. DDP + yield rule parked 86.5% in the first version (pedestrians that pass and leave); here most of its failures are pedestrians walking into the stopped car. The pedestrian model's equations, the scene composition, how the benchmark was designed and the runs still to come are in [random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) (Korean).
 
 ## Overview
 
