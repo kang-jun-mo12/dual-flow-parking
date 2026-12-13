@@ -4,9 +4,9 @@
 
 [한국어 README](README.ko.md)
 
-<p align="center"><img src="docs/demo/carla_obstacle.webp" width="880" alt="CARLA run: static obstacle + crossing pedestrian"></p>
+<p align="center"><img src="docs/demo/carla_sfm_detour.webp" width="880" alt="CARLA run: random-route pedestrians, going round an oncoming pedestrian, then parking"></p>
 
-<p align="center">Static obstacle + crossing pedestrian (benchmark n05, avoidance motion generator seed 1, 2× speed)</p>
+<p align="center">Random-route pedestrians: going round a pedestrian coming along the aisle, then parking (<a href="docs/random_pedestrian_benchmark.md">random-route pedestrian benchmark</a>, scene set 2, n76, 2× speed)</p>
 
 <p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA run: pedestrian approaching from behind"></p>
 
@@ -20,7 +20,7 @@
 
 <p align="center">Head-on pedestrian (benchmark n13, 2× speed)</p>
 
-<p align="center">Left: a CARLA view following the car from above, for visualisation only. Right: the six cameras, which are the system's only perception input. The badge shows the current driving mode (blue: avoidance, green: parking).</p>
+<p align="center">The videos show a CARLA view following the car from above, for visualisation only; the system's only perception input is the six cameras on the car. The badge top right shows the current driving mode (blue: avoidance, green: parking).</p>
 
 ## Results
 

@@ -4,9 +4,9 @@
 
 [English README](README.md)
 
-<p align="center"><img src="docs/demo/carla_obstacle.webp" width="880" alt="CARLA 주행: 정적 장애물 + 횡단 보행자"></p>
+<p align="center"><img src="docs/demo/carla_sfm_detour.webp" width="880" alt="CARLA 주행: 무작위 경로 보행자, 마주 오는 보행자를 비켜 지나간 뒤 주차"></p>
 
-<p align="center">정적 장애물 + 횡단 보행자 (벤치마크 n05, 회피 동작 생성기 시드 1, 2배속)</p>
+<p align="center">무작위 경로 보행자: 통로를 따라 마주 오는 보행자를 옆으로 비켜 지나간 뒤 주차 (<a href="docs/random_pedestrian_benchmark.md">무작위 경로 보행자 벤치마크</a> 장면 세트 2, n76, 2배속)</p>
 
 <p align="center"><img src="docs/demo/carla_pedestrian.webp" width="880" alt="CARLA 주행: 후방 접근 보행자"></p>
 
@@ -20,7 +20,7 @@
 
 <p align="center">정면 접근 보행자 (벤치마크 n13, 2배속)</p>
 
-<p align="center">왼쪽은 차를 위에서 따라가며 찍은 CARLA 화면으로, 보기 위해서만 씁니다. 오른쪽 카메라 6장이 시스템의 실제 입력입니다. 위쪽 표시는 지금 어느 모드로 달리는지(파랑: 회피 주행, 초록: 주차 주행)를 나타냅니다.</p>
+<p align="center">영상은 차를 위에서 따라가며 찍은 CARLA 화면으로, 보기 위해서만 씁니다. 시스템의 실제 입력은 차에 달린 카메라 6대입니다. 오른쪽 위 표시는 지금 어느 모드로 달리는지(파랑: 회피 주행, 초록: 주차 주행)를 나타냅니다.</p>
 
 ## 성능 요약
 
