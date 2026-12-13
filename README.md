@@ -76,7 +76,7 @@ In these runs the system reads the ego pose from the simulator. Given the goal s
 - Pedestrians do not yield to or step aside from a moving car, so a car that neither stops nor avoids hits them.
 - Each repetition uses a different scene set (288 different scenes); all configurations see the same scenes.
 
-All five configurations are measured from the DDP start pose. The start-pose perturbation (+-1.5 m across, +-5 m along, +-30 deg) is still running; so far the full system parks 88/96 in repetition 0 (84/96 from the unperturbed start, p = 0.48).
+All five configurations are measured from the DDP start pose. The start-pose perturbation (+-1.5 m across, +-5 m along, +-30 deg) is still running; so far the full system parks 261/288 (90.6%), not distinguishable from the unperturbed start (258/288, p = 0.77).
 
 | Configuration | Total | Within 30 s | Pedestrian collisions (car standing) | Stuck |
 |---|---|---|---|---|
