@@ -82,17 +82,17 @@ In these runs the system reads the ego pose from the simulator. Given the goal s
 - Pedestrians do not yield to or step aside from a moving car, so a car that neither stops nor avoids hits them.
 - Each repetition uses a different scene set (288 different scenes); all configurations see the same scenes.
 
-All five configurations are measured from the DDP start pose. The start-pose perturbation (+-1.5 m across, +-5 m along, +-30 deg) is still running; so far the full system parks 261/288 (90.6%), not distinguishable from the unperturbed start (258/288, p = 0.77).
+All five configurations are measured from the DDP start pose and from a start pose randomly perturbed within ±1.5 m across, ±5 m along and ±30°. Success within 30 s, collisions and stuck episodes are counted from the unperturbed start.
 
-| Configuration | Total | Within 30 s | Pedestrian collisions (car standing) | Stuck |
-|---|---|---|---|---|
-| **DFP full system** | **258/288 (89.6%)** | 10 | 22 (4) | 0 |
-| Avoidance motion generator, regression head | 253/288 (87.8%) | 20 | 22 (7) | 7 |
-| Avoidance motion generator, CVAE head | 244/288 (84.7%) | 8 | 11 (2) | 28 |
-| Avoidance motion generator, Diffusion head | 236/288 (81.9%) | 13 | 24 (5) | 23 |
-| DDP public checkpoint + yield rule | 72/288 (25.0%) | 41 | 209 (202) | 7 |
+| Configuration | DDP start pose | Perturbed start pose | Within 30 s | Pedestrian collisions (car standing) | Stuck |
+|---|---|---|---|---|---|
+| **DFP full system** | **258/288 (89.6%)** | **261/288 (90.6%)** | 10 | 22 (4) | 0 |
+| Avoidance motion generator, regression head | 253/288 (87.8%) | 254/288 (88.2%) | 20 | 22 (7) | 7 |
+| Avoidance motion generator, CVAE head | 244/288 (84.7%) | 245/288 (85.1%) | 8 | 11 (2) | 28 |
+| Avoidance motion generator, Diffusion head | 236/288 (81.9%) | 243/288 (84.4%) | 13 | 24 (5) | 23 |
+| DDP public checkpoint + yield rule | 72/288 (25.0%) | 29/288 (10.1%) | 41 | 209 (202) | 7 |
 
-By the same rule as above the regression (p = 0.55) and CVAE (p = 0.092) heads are not distinguishable from the full system, and the Diffusion head (p = 0.010) and DDP + yield rule park less. DDP + yield rule parked 86.5% in the first version (pedestrians that pass and leave); here most of its failures are pedestrians walking into the stopped car. The pedestrian model's equations, the scene composition, how the benchmark was designed and the runs still to come are in [random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) (Korean).
+By the same rule as above, from the DDP start pose the regression (p = 0.55) and CVAE (p = 0.092) heads are not distinguishable from the full system, and the Diffusion head (p = 0.010) and DDP + yield rule park less. From the perturbed start only the regression head (p = 0.37) is not distinguishable; the CVAE (p = 0.037) and Diffusion (p = 0.027) heads and DDP + yield rule park less. The perturbation does not lower the success of the full system (p = 0.77) or of the three other heads, while DDP + yield rule drops from 72 to 29. DDP + yield rule parked 86.5% in the first version (pedestrians that pass and leave); here, even from the DDP start pose, most of its failures are pedestrians walking into the stopped car. The pedestrian model's equations, the scene composition, how the benchmark was designed and the perturbed-start results by distance and angle are in [random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) (Korean).
 
 ## Overview
 
@@ -129,7 +129,7 @@ The detailed documents are written in Korean.
 | [Architecture and modules](docs/architecture.md) | Every module, the internal architecture of the four trained models, labels and training, the decision cycle, run time |
 | [DDP parking benchmark without obstacles](docs/ddp_benchmark.md) | The parking trajectory generator against public checkpoints, Euler steps and replanning interval, output representation comparison |
 | [Obstacle benchmark](docs/obstacle_benchmark.md) | Benchmark definition incl. the several-pedestrian cases, results over three seeds, ablation, single-model comparison, yield-rule baselines (incl. DDP), Hybrid A* and avoidance-design comparison, robustness to ego pose error, raw records |
-| [Random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) | The social force model of Moussaïd et al. (2009) with its equations and coefficients, scenes that need a detour and how they were designed, a check without CARLA, three scene sets, start-pose perturbation, runs still to come, raw records |
+| [Random-route pedestrian benchmark](docs/random_pedestrian_benchmark.md) | The social force model of Moussaïd et al. (2009) with its equations and coefficients, scenes that need a detour and how they were designed, a check without CARLA, three scene sets, start-pose perturbation, raw records |
 | [Training data](docs/training_data.md) | Training data of the avoidance motion generator, the path conflict risk predictor and the BEV occupancy & motion network (Release training-data-v1), array formats, training commands |
 | [Implementation and usage](docs/implementation.md) | Files, weights, processes, commands |
 | [Benchmark GIFs](docs/benchmark_gifs/README.md) | The 96 episodes of the six base cases (Same, seed 0) from above |
